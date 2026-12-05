@@ -161,7 +161,7 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
 
   Future<void> _log(TeamMember m, String title, String details) async {
     final uid = ref.read(currentUserProfileProvider).value?.uid;
-    if (uid == null) {
+    if (uid == null || uid.trim().isEmpty) {
       return;
     }
     await AuditLoggerService.log(
@@ -314,9 +314,14 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
     }
   }
 
-  void _openInvite() => context.push(
-    RouteNames.inviteMember(_roleFilter == 'all' ? 'manager' : _roleFilter),
-  );
+  void _openInvite() {
+    if (_busy) {
+      return;
+    }
+    context.push(
+      RouteNames.inviteMember(_roleFilter == 'all' ? 'manager' : _roleFilter),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -364,8 +369,9 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
                                   : '${f[1]} (${count(f[0])})',
                             ),
                             selected: _roleFilter == f[0],
-                            onSelected: (_) =>
-                                setState(() => _roleFilter = f[0]),
+                            onSelected: _busy
+                                ? null
+                                : (_) => setState(() => _roleFilter = f[0]),
                           ),
                         ),
                     ],
@@ -373,7 +379,7 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
                 ),
               ),
               FilledButton.icon(
-                onPressed: _openInvite,
+                onPressed: _busy ? null : _openInvite,
                 icon: const Icon(Iconsax.user_add, size: 17),
                 label: const Text('Invite'),
               ),
@@ -385,7 +391,9 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: TextButton(
-              onPressed: () => setState(() => _showRevoked = !_showRevoked),
+              onPressed: _busy
+                  ? null
+                  : () => setState(() => _showRevoked = !_showRevoked),
               child: Text(_showRevoked ? 'Hide revoked' : 'Show revoked'),
             ),
           ),
@@ -410,6 +418,7 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, i) => _MemberCard(
                     member: filtered[i],
+                    enabled: !_busy,
                     onSuspend: () => _changeStatus(filtered[i], 'suspended'),
                     onRestore: () => _changeStatus(filtered[i], 'active'),
                     onRevoke: () => _revoke(filtered[i]),
@@ -425,6 +434,7 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
 class _MemberCard extends StatelessWidget {
   const _MemberCard({
     required this.member,
+    required this.enabled,
     required this.onSuspend,
     required this.onRestore,
     required this.onRevoke,
@@ -432,6 +442,7 @@ class _MemberCard extends StatelessWidget {
   });
 
   final TeamMember member;
+  final bool enabled;
   final VoidCallback onSuspend;
   final VoidCallback onRestore;
   final VoidCallback onRevoke;
@@ -499,7 +510,7 @@ class _MemberCard extends StatelessWidget {
               ],
             ),
           ),
-          if (m.status != 'revoked')
+          if (enabled && m.status != 'revoked')
             PopupMenuButton<String>(
               tooltip: 'Actions',
               onSelected: (v) {
@@ -556,16 +567,41 @@ class _WorkOrdersTab extends ConsumerStatefulWidget {
 class _WorkOrdersTabState extends ConsumerState<_WorkOrdersTab> {
   String _filter = 'open';
 
+  Future<void> _logWorkOrder(
+    WorkOrder w,
+    String actionTitle,
+    String details,
+  ) async {
+    final uid = ref.read(currentUserProfileProvider).value?.uid;
+    if (uid == null || uid.trim().isEmpty) {
+      return;
+    }
+    await AuditLoggerService.log(
+      ownerId: uid,
+      propertyId: w.propertyId,
+      propertyName: w.propertyName,
+      category: 'maintenance',
+      actionTitle: actionTitle,
+      details: details,
+      metadata: {'workOrderId': w.id, 'unitName': w.unitName},
+    );
+  }
+
   Future<void> _update(
     WorkOrder w,
     Map<String, dynamic> data,
-    String ok,
-  ) async {
+    String ok, {
+    String? auditTitle,
+    String? auditDetails,
+  }) async {
     try {
       await FirebaseFirestore.instance
           .collection('maintenanceRequests')
           .doc(w.id)
           .update({...data, 'updatedAt': FieldValue.serverTimestamp()});
+      if (auditTitle != null) {
+        await _logWorkOrder(w, auditTitle, auditDetails ?? w.title);
+      }
       if (mounted) {
         GrihoFeedback.showSuccess(context, ok);
       }
@@ -635,11 +671,18 @@ class _WorkOrdersTabState extends ConsumerState<_WorkOrdersTab> {
       return;
     }
 
-    await _update(w, {
-      'assignedToUid': picked.userId,
-      'assignedToName': picked.name,
-      'assignedRole': picked.role,
-    }, 'Assigned to ${picked.name}.');
+    await _update(
+      w,
+      {
+        'assignedToUid': picked.userId,
+        'assignedToName': picked.name,
+        'assignedRole': picked.role,
+        if (w.status == 'open') 'status': 'assigned',
+      },
+      'Assigned to ${picked.name}.',
+      auditTitle: 'Work order assigned',
+      auditDetails: '${w.title} • ${picked.name} (${picked.roleLabel})',
+    );
   }
 
   void _create() {
@@ -776,15 +819,25 @@ class _WorkOrdersTabState extends ConsumerState<_WorkOrdersTab> {
                                   ),
                                 ),
                                 OutlinedButton(
-                                  onPressed: () => _update(w, {
-                                    'status': 'resolved',
-                                  }, 'Marked as resolved.'),
+                                  onPressed: () => _update(
+                                    w,
+                                    {'status': 'resolved'},
+                                    'Marked as resolved.',
+                                    auditTitle: 'Work order resolved',
+                                    auditDetails:
+                                        '${w.title} • ${w.propertyName}',
+                                  ),
                                   child: const Text('Mark resolved'),
                                 ),
                                 TextButton(
-                                  onPressed: () => _update(w, {
-                                    'status': 'cancelled',
-                                  }, 'Work order cancelled.'),
+                                  onPressed: () => _update(
+                                    w,
+                                    {'status': 'cancelled'},
+                                    'Work order cancelled.',
+                                    auditTitle: 'Work order cancelled',
+                                    auditDetails:
+                                        '${w.title} • ${w.propertyName}',
+                                  ),
                                   child: const Text('Cancel'),
                                 ),
                               ],
@@ -847,31 +900,51 @@ class _WorkOrderSheetState extends ConsumerState<_WorkOrderSheet> {
 
   Future<void> _save(List<Property> props, String? uid) async {
     FocusScope.of(context).unfocus();
+    if (_saving) {
+      return;
+    }
     final property = _property ?? (props.isNotEmpty ? props.first : null);
-    if (property == null || _titleCtrl.text.trim().isEmpty) {
+    final title = _titleCtrl.text.trim();
+    if (property == null || title.isEmpty) {
       GrihoFeedback.showError(context, 'Choose a building and enter a title.');
       return;
     }
     setState(() => _saving = true);
     try {
-      await FirebaseFirestore.instance.collection('maintenanceRequests').add({
-        'ownerId': property.ownerId,
-        'propertyId': property.id,
-        'propertyName': property.name,
-        'title': _titleCtrl.text.trim(),
-        'description': _descCtrl.text.trim(),
-        'unitName': _unitCtrl.text.trim().isEmpty
-            ? 'Common Area'
-            : _unitCtrl.text.trim(),
-        'category': _category,
-        'status': 'open',
-        'assignedToUid': '',
-        'assignedToName': '',
-        'assignedRole': '',
-        'createdBy': uid,
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+      final unitName = _unitCtrl.text.trim().isEmpty
+          ? 'Common Area'
+          : _unitCtrl.text.trim();
+      final docRef = await FirebaseFirestore.instance
+          .collection('maintenanceRequests')
+          .add({
+            'ownerId': property.ownerId,
+            'propertyId': property.id,
+            'propertyName': property.name,
+            'title': title,
+            'description': _descCtrl.text.trim(),
+            'unitName': unitName,
+            'category': _category,
+            'status': 'open',
+            'assignedToUid': '',
+            'assignedToName': '',
+            'assignedRole': '',
+            'createdBy': uid,
+            'createdAt': FieldValue.serverTimestamp(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+
+      if (uid != null && uid.trim().isNotEmpty) {
+        await AuditLoggerService.log(
+          ownerId: property.ownerId,
+          propertyId: property.id,
+          propertyName: property.name,
+          category: 'maintenance',
+          actionTitle: 'Work order created',
+          details: '$title • $unitName',
+          metadata: {'workOrderId': docRef.id, 'category': _category},
+        );
+      }
+
       if (!mounted) {
         return;
       }
@@ -994,8 +1067,11 @@ class _WorkOrderSheetState extends ConsumerState<_WorkOrderSheet> {
                         icon: _categories[i].icon,
                         accentColor: _categories[i].color,
                         selected: _category == _categories[i].key,
-                        onTap: () =>
-                            setState(() => _category = _categories[i].key),
+                        onTap: _saving
+                            ? null
+                            : () => setState(
+                                () => _category = _categories[i].key,
+                              ),
                       ),
                     ),
                     if (i != _categories.length - 1) const SizedBox(width: 10),
@@ -1082,7 +1158,7 @@ class _WorkCategoryTile extends StatelessWidget {
   final IconData icon;
   final Color accentColor;
   final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {

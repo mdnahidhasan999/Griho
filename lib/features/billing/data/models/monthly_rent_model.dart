@@ -1,13 +1,16 @@
+// noinspection SpellCheckingInspection
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../domain/entities/billing_rule.dart';
 import '../../domain/entities/monthly_bill.dart';
 
-/// Maps documents from `monthlyRents` into the common MonthlyBill entity.
+typedef JsonMap = Map<String, dynamic>;
+
+/// Maps documents from `monthlyRents` into the common [MonthlyBill] entity.
 ///
-/// Rent documents have a different schema from monthlyBills.
-/// For example, they may contain monthlyRate and rentRateId instead
-/// of sourceRuleId, type, valueType and paidAmount.
+/// Rent documents have a different schema from `monthlyBills` (for example,
+/// they may contain `monthlyRate` and `rentRateId` instead of `sourceRuleId`,
+/// `type`, `valueType`, and `paidAmount`).
 class MonthlyRentModel extends MonthlyBill {
   const MonthlyRentModel({
     required super.id,
@@ -19,6 +22,10 @@ class MonthlyRentModel extends MonthlyBill {
     super.tenantUserId,
     required super.sourceRuleId,
     super.tenancyHistoryId,
+    super.title,
+    super.ruleScopeType = BillingScopeType.unit,
+    super.ruleScopeId,
+    super.ruleSnapshot,
     required super.amount,
     required super.paidAmount,
     required super.billingPeriodStart,
@@ -33,58 +40,103 @@ class MonthlyRentModel extends MonthlyBill {
          valueType: BillingValueType.fixed,
        );
 
-  factory MonthlyRentModel.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> document,
-  ) {
+  factory MonthlyRentModel.fromFirestore(DocumentSnapshot<JsonMap> document) {
     final data = document.data();
 
     if (data == null) {
       throw StateError('Monthly rent document ${document.id} has no data.');
     }
 
-    final amount = _readNumber(data, 'amount');
+    return MonthlyRentModel.fromMap(data, id: document.id);
+  }
 
-    final paidAmount = _readOptionalNumber(data, 'paidAmount', defaultValue: 0);
+  factory MonthlyRentModel.fromMap(JsonMap data, {required String id}) {
+    final normalizedId = id.trim();
+    if (normalizedId.isEmpty) {
+      throw StateError('Monthly rent document ID cannot be empty.');
+    }
+
+    final unitId = _readRequiredString(data, 'unitId');
+    final amount = _readNumber(data, 'amount');
+    final status = _readStatus(data['status']);
+
+    final paidAmount = _readOptionalNumber(
+      data,
+      'paidAmount',
+      defaultValue: status == MonthlyBillStatus.paid ? amount : 0.0,
+    );
 
     final billingPeriodStart = _readDate(data, 'billingPeriodStart');
     final billingPeriodEnd = _readDate(data, 'billingPeriodEnd');
-
-    final status = _readStatus(data['status']);
+    final createdAt =
+        _readOptionalDate(data, 'createdAt') ?? billingPeriodStart;
+    final updatedAt = _readOptionalDate(data, 'updatedAt') ?? createdAt;
 
     return MonthlyRentModel(
-      id: document.id,
+      id: normalizedId,
       ownerId: _readRequiredString(data, 'ownerId'),
       propertyId: _readRequiredString(data, 'propertyId'),
-
-      // The provided monthlyRents screenshot does not show floorId.
-      // An empty string is used only for the common display entity.
-      // Payment confirmation must not depend on this fallback.
+      // `monthlyRents` documents may omit `floorId`; empty string is used
+      // only for the common display entity and not for payment validation.
       floorId: _readOptionalString(data, 'floorId') ?? '',
-
-      unitId: _readRequiredString(data, 'unitId'),
+      unitId: unitId,
       tenantId: _readRequiredString(data, 'tenantId'),
       tenantUserId: _readOptionalString(data, 'tenantUserId'),
-
-      // Rent records use rentRateId rather than sourceRuleId.
       sourceRuleId:
           _readOptionalString(data, 'rentRateId') ??
           _readOptionalString(data, 'sourceRuleId') ??
-          document.id,
-
+          normalizedId,
       tenancyHistoryId: _readOptionalString(data, 'tenancyHistoryId'),
-
+      title: _readOptionalString(data, 'title'),
+      ruleScopeType: BillingScopeType.unit,
+      ruleScopeId: _readOptionalString(data, 'ruleScopeId') ?? unitId,
+      ruleSnapshot: _extractRuleSnapshot(data),
       amount: amount,
       paidAmount: paidAmount,
       billingPeriodStart: billingPeriodStart,
       billingPeriodEnd: billingPeriodEnd,
       dueDate: _readDate(data, 'dueDate'),
       status: status,
-      createdAt: _readOptionalDate(data, 'createdAt') ?? billingPeriodStart,
-      updatedAt: _readOptionalDate(data, 'updatedAt') ?? billingPeriodStart,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
     );
   }
 
-  static String _readRequiredString(Map<String, dynamic> data, String field) {
+  static JsonMap? _extractRuleSnapshot(JsonMap data) {
+    final explicit = data['ruleSnapshot'];
+    if (explicit is JsonMap) {
+      return JsonMap.unmodifiable(explicit);
+    }
+    if (explicit is Map) {
+      return JsonMap.unmodifiable(
+        explicit.map((key, value) => MapEntry(key.toString(), value)),
+      );
+    }
+
+    const metadataKeys = [
+      'rentRateId',
+      'monthlyRate',
+      'chargeableDays',
+      'daysInBillingPeriod',
+      'prorationFactor',
+      'chargePeriodStart',
+      'chargePeriodEnd',
+    ];
+
+    final snapshot = <String, dynamic>{};
+    for (final key in metadataKeys) {
+      final value = data[key];
+      if (value != null) {
+        snapshot[key] = value is Timestamp
+            ? value.toDate().toIso8601String()
+            : value;
+      }
+    }
+
+    return snapshot.isEmpty ? null : JsonMap.unmodifiable(snapshot);
+  }
+
+  static String _readRequiredString(JsonMap data, String field) {
     final value = data[field];
 
     if (value is! String || value.trim().isEmpty) {
@@ -94,7 +146,7 @@ class MonthlyRentModel extends MonthlyBill {
     return value.trim();
   }
 
-  static String? _readOptionalString(Map<String, dynamic> data, String field) {
+  static String? _readOptionalString(JsonMap data, String field) {
     final value = data[field];
 
     if (value is! String) {
@@ -102,11 +154,10 @@ class MonthlyRentModel extends MonthlyBill {
     }
 
     final normalized = value.trim();
-
     return normalized.isEmpty ? null : normalized;
   }
 
-  static double _readNumber(Map<String, dynamic> data, String field) {
+  static double _readNumber(JsonMap data, String field) {
     final value = data[field];
 
     if (value is! num) {
@@ -123,7 +174,7 @@ class MonthlyRentModel extends MonthlyBill {
   }
 
   static double _readOptionalNumber(
-    Map<String, dynamic> data,
+    JsonMap data,
     String field, {
     required double defaultValue,
   }) {
@@ -146,57 +197,49 @@ class MonthlyRentModel extends MonthlyBill {
     return result;
   }
 
-  static DateTime _readDate(Map<String, dynamic> data, String field) {
-    final value = data[field];
-
+  static DateTime? _parseDate(Object? value) {
     if (value is Timestamp) {
       return value.toDate();
     }
-
     if (value is DateTime) {
       return value;
     }
-
-    throw StateError('Monthly rent field "$field" is missing or invalid.');
-  }
-
-  static DateTime? _readOptionalDate(Map<String, dynamic> data, String field) {
-    final value = data[field];
-
-    if (value is Timestamp) {
-      return value.toDate();
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isNotEmpty) {
+        return DateTime.tryParse(trimmed);
+      }
     }
-
-    if (value is DateTime) {
-      return value;
-    }
-
     return null;
   }
 
-  static MonthlyBillStatus _readStatus(dynamic value) {
-    if (value is! String) {
+  static DateTime _readDate(JsonMap data, String field) {
+    final parsed = _parseDate(data[field]);
+
+    if (parsed == null) {
+      throw StateError('Monthly rent field "$field" is missing or invalid.');
+    }
+
+    return parsed;
+  }
+
+  static DateTime? _readOptionalDate(JsonMap data, String field) {
+    return _parseDate(data[field]);
+  }
+
+  static MonthlyBillStatus _readStatus(Object? value) {
+    if (value is! String || value.trim().isEmpty) {
       throw StateError('Monthly rent status is missing or invalid.');
     }
 
-    switch (value) {
-      case 'unpaid':
-        return MonthlyBillStatus.unpaid;
+    final normalized = value.trim();
 
-      case 'partiallyPaid':
-        return MonthlyBillStatus.partiallyPaid;
-
-      case 'paid':
-        return MonthlyBillStatus.paid;
-
-      case 'overdue':
-        return MonthlyBillStatus.overdue;
-
-      case 'cancelled':
-        return MonthlyBillStatus.cancelled;
-
-      default:
-        throw StateError('Unknown monthly rent status: $value');
+    for (final status in MonthlyBillStatus.values) {
+      if (status.name == normalized) {
+        return status;
+      }
     }
+
+    throw StateError('Unknown monthly rent status: $normalized');
   }
 }

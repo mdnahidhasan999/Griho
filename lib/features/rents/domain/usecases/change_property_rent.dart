@@ -15,7 +15,6 @@ class ChangePropertyRent {
     required DateTime effectiveFrom,
   }) async {
     final normalizedPropertyId = propertyId.trim();
-
     final normalizedOwnerId = ownerId.trim();
 
     if (normalizedPropertyId.isEmpty) {
@@ -26,7 +25,7 @@ class ChangePropertyRent {
       throw ArgumentError('Owner ID cannot be empty.');
     }
 
-    if (amount <= 0) {
+    if (!amount.isFinite || amount <= 0) {
       throw ArgumentError('Rent adjustment amount must be greater than zero.');
     }
 

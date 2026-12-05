@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../entities/unit.dart';
 import '../repositories/unit_repository.dart';
 
@@ -7,10 +8,13 @@ class GetUnitsByPropertyId {
   const GetUnitsByPropertyId(this._repository);
 
   Future<List<Unit>> call(String propertyId) async {
-    if (propertyId.trim().isEmpty) {
+    final normalizedPropertyId = propertyId.trim();
+
+    if (normalizedPropertyId.isEmpty) {
       throw ArgumentError('Property ID cannot be empty.');
     }
 
-    return _repository.getUnitsByPropertyId(propertyId);
+    final units = await _repository.getUnitsByPropertyId(normalizedPropertyId);
+    return List<Unit>.unmodifiable(units);
   }
 }

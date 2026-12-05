@@ -26,6 +26,7 @@ class TenantListScreen extends ConsumerStatefulWidget {
 class _TenantListScreenState extends ConsumerState<TenantListScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  bool _isNavigating = false;
 
   @override
   void initState() {
@@ -49,59 +50,104 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
     super.dispose();
   }
 
-  Future<void> _addTenant() async {
-    final result = await context.push<Tenant>(RouteNames.addTenant);
-    if (!mounted) {
-      return;
+  String get _normalizedPropertyId => widget.propertyId.trim();
+
+  Future<void> _refreshTenants() async {
+    if (_normalizedPropertyId.isEmpty) return;
+    ref.invalidate(propertyTenantsProvider(_normalizedPropertyId));
+    try {
+      await ref.read(propertyTenantsProvider(_normalizedPropertyId).future);
+    } catch (_) {
+      // Error state is handled by watching propertyTenantsProvider.
     }
-    if (result != null) {
-      ref.invalidate(propertyTenantsProvider(widget.propertyId));
+  }
+
+  Future<void> _addTenant() async {
+    if (_isNavigating) return;
+    setState(() => _isNavigating = true);
+    try {
+      final result = await context.push<Tenant>(RouteNames.addTenant);
+      if (!mounted) {
+        return;
+      }
+      if (result != null && _normalizedPropertyId.isNotEmpty) {
+        ref.invalidate(propertyTenantsProvider(_normalizedPropertyId));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isNavigating = false);
+      }
     }
   }
 
   Future<void> _openTenantDetails(Tenant tenant) async {
-    final result = await context.push<bool>(
-      RouteNames.tenantDetails.replaceFirst(':tenantId', tenant.id),
-    );
-    if (!mounted) {
-      return;
-    }
-    if (result == true) {
-      ref.invalidate(propertyTenantsProvider(widget.propertyId));
+    if (_isNavigating) return;
+    final tenantId = tenant.id.trim();
+    if (tenantId.isEmpty) return;
+
+    setState(() => _isNavigating = true);
+    try {
+      final result = await context.push<bool>(
+        RouteNames.tenantDetails.replaceFirst(':tenantId', tenantId),
+      );
+      if (!mounted) {
+        return;
+      }
+      if (result == true && _normalizedPropertyId.isNotEmpty) {
+        ref.invalidate(propertyTenantsProvider(_normalizedPropertyId));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isNavigating = false);
+      }
     }
   }
 
   List<Tenant> _filterAndSort(List<Tenant> tenants) {
+    final normalizedQuery = _searchQuery.replaceAll(RegExp(r'[\s-]'), '');
     final filtered = _searchQuery.isEmpty
         ? List<Tenant>.from(tenants)
         : tenants.where((tenant) {
             final name = tenant.name.toLowerCase();
-            final phone = tenant.phone.toLowerCase();
-            final email = tenant.email?.toLowerCase() ?? '';
-            final nid = tenant.nidNumber?.toLowerCase() ?? '';
+            final phone = tenant.phone.toLowerCase().replaceAll(
+              RegExp(r'[\s-]'),
+              '',
+            );
+            final email = tenant.email?.toLowerCase().trim() ?? '';
+            final nid =
+                tenant.nidNumber?.toLowerCase().replaceAll(
+                  RegExp(r'[\s-]'),
+                  '',
+                ) ??
+                '';
 
             return name.contains(_searchQuery) ||
-                phone.contains(_searchQuery) ||
+                phone.contains(normalizedQuery) ||
                 email.contains(_searchQuery) ||
-                nid.contains(_searchQuery);
+                nid.contains(normalizedQuery);
           }).toList();
 
     filtered.sort(
       (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
     );
-    return filtered;
+    return List<Tenant>.unmodifiable(filtered);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tenantsAsync = ref.watch(propertyTenantsProvider(widget.propertyId));
+    final propertyTitle = widget.propertyName.trim().isNotEmpty
+        ? widget.propertyName.trim()
+        : 'Property';
+    final tenantsAsync = ref.watch(
+      propertyTenantsProvider(_normalizedPropertyId),
+    );
 
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
-      appBar: AppBar(title: Text('${widget.propertyName} Residents')),
+      appBar: AppBar(title: Text('$propertyTitle Residents')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _addTenant,
+        onPressed: _isNavigating ? null : _addTenant,
         icon: const Icon(Iconsax.user_add),
         label: const Text(
           'Add Tenant',
@@ -120,24 +166,18 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
                 title: 'Unable to load residents',
                 subtitle: error.toString(),
                 actionLabel: 'Retry',
-                onAction: () =>
-                    ref.invalidate(propertyTenantsProvider(widget.propertyId)),
+                onAction: _refreshTenants,
               ),
             ),
           ),
           data: (tenants) {
-            final activeTenants = tenants
-                .where((tenant) => tenant.status == TenantStatus.active)
-                .toList();
+            final activeTenants = List<Tenant>.unmodifiable(
+              tenants.where((tenant) => tenant.status == TenantStatus.active),
+            );
             final filteredTenants = _filterAndSort(activeTenants);
 
             return RefreshIndicator(
-              onRefresh: () async {
-                ref.invalidate(propertyTenantsProvider(widget.propertyId));
-                await ref.read(
-                  propertyTenantsProvider(widget.propertyId).future,
-                );
-              },
+              onRefresh: _refreshTenants,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
@@ -171,7 +211,7 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                widget.propertyName,
+                                propertyTitle,
                                 style: theme.textTheme.titleMedium?.copyWith(
                                   fontWeight: FontWeight.w800,
                                 ),
@@ -269,7 +309,7 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
                       subtitle:
                           'There are currently no active residents occupying units in this property.',
                       actionLabel: 'Add Resident',
-                      onAction: _addTenant,
+                      onAction: _isNavigating ? null : _addTenant,
                     )
                   else if (filteredTenants.isEmpty)
                     GrihoStatusState(

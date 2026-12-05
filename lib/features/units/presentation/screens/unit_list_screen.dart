@@ -81,11 +81,15 @@ class _UnitListScreenState extends ConsumerState<UnitListScreen> {
       final unitNumber = unit.unitNumber.toLowerCase();
       final name = unit.name?.toLowerCase() ?? '';
       final floor = 'floor ${unit.floorNumber}'.toLowerCase();
+      final formattedFloor = formatUnitFloorLabel(
+        unit.floorNumber,
+      ).toLowerCase();
       final status = unitStatusLabel(unit.status).toLowerCase();
 
       return unitNumber.contains(_searchQuery) ||
           name.contains(_searchQuery) ||
           floor.contains(_searchQuery) ||
+          formattedFloor.contains(_searchQuery) ||
           status.contains(_searchQuery);
     }).toList();
   }
@@ -306,7 +310,7 @@ class _PropertyUnitsOverviewCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Unit & Flat Directory ($numberOfFloors${numberOfFloors == 1 ? 'Floor' : 'Floors'})',
+                      'Unit & Flat Directory ($numberOfFloors ${numberOfFloors == 1 ? 'Floor' : 'Floors'})',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -481,7 +485,7 @@ class _UnitCard extends StatelessWidget {
                     const SizedBox(height: 4),
                     if (unit.name != null && unit.name!.trim().isNotEmpty) ...[
                       Text(
-                        unit.name!,
+                        unit.name!.trim(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(

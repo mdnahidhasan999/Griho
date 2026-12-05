@@ -7,6 +7,11 @@ class GetActiveTenantsByUnitId {
   const GetActiveTenantsByUnitId(this._repository);
 
   Future<List<Tenant>> call(String unitId) {
-    return _repository.getActiveTenantsByUnitId(unitId);
+    final normalizedUnitId = unitId.trim();
+    if (normalizedUnitId.isEmpty) {
+      throw ArgumentError('Unit ID cannot be empty.');
+    }
+
+    return _repository.getActiveTenantsByUnitId(normalizedUnitId);
   }
 }

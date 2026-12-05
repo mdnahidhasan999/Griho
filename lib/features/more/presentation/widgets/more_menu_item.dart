@@ -22,6 +22,7 @@ class MoreMenuItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cleanSubtitle = subtitle?.trim() ?? '';
 
     final foregroundColor = isDestructive
         ? theme.colorScheme.error
@@ -29,20 +30,23 @@ class MoreMenuItem extends StatelessWidget {
     final iconColor = isDestructive
         ? theme.colorScheme.error
         : theme.colorScheme.primary;
+    final trailingColor = isDestructive
+        ? theme.colorScheme.error
+        : theme.colorScheme.onSurfaceVariant;
 
-    return ListTile(
-      leading: Icon(icon, size: 21, color: iconColor),
-      title: Text(
-        title,
-        style: TextStyle(color: foregroundColor, fontWeight: FontWeight.w600),
+    return Material(
+      type: MaterialType.transparency,
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        leading: Icon(icon, size: 21, color: iconColor),
+        title: Text(
+          title,
+          style: TextStyle(color: foregroundColor, fontWeight: FontWeight.w600),
+        ),
+        subtitle: cleanSubtitle.isEmpty ? null : Text(cleanSubtitle),
+        trailing: Icon(Iconsax.arrow_right_3, size: 16, color: trailingColor),
+        onTap: onTap,
       ),
-      subtitle: subtitle == null ? null : Text(subtitle!),
-      trailing: Icon(
-        Iconsax.arrow_right_3,
-        size: 16,
-        color: theme.colorScheme.onSurfaceVariant,
-      ),
-      onTap: onTap,
     );
   }
 }

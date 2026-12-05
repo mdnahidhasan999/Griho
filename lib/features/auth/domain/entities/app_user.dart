@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 class AppUser {
   final String uid;
   final String publicId;
@@ -43,6 +44,17 @@ class AppUser {
     required this.updatedAt,
   });
 
+  bool get hasPhoneNumber =>
+      phoneNumber != null && phoneNumber!.trim().isNotEmpty;
+
+  bool get hasMultipleRoles => availableRoles.length > 1;
+
+  bool hasRole(String role) {
+    final normalized = role.trim().toLowerCase();
+    if (normalized.isEmpty) return false;
+    return availableRoles.any((r) => r.trim().toLowerCase() == normalized);
+  }
+
   AppUser copyWith({
     String? uid,
     String? publicId,
@@ -78,10 +90,74 @@ class AppUser {
       nidFrontUrl: nidFrontUrl ?? this.nidFrontUrl,
       nidBackUrl: nidBackUrl ?? this.nidBackUrl,
       defaultDashboard: defaultDashboard ?? this.defaultDashboard,
-      availableRoles: availableRoles ?? this.availableRoles,
+      availableRoles: availableRoles != null
+          ? List.unmodifiable(availableRoles)
+          : this.availableRoles,
       isActive: isActive ?? this.isActive,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
+  }
+
+  static bool _listEquals(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is AppUser &&
+        other.uid == uid &&
+        other.publicId == publicId &&
+        other.name == name &&
+        other.phoneNumber == phoneNumber &&
+        other.email == email &&
+        other.photoUrl == photoUrl &&
+        other.nidNumber == nidNumber &&
+        other.dateOfBirth == dateOfBirth &&
+        other.occupation == occupation &&
+        other.gender == gender &&
+        other.maritalStatus == maritalStatus &&
+        other.nidFrontUrl == nidFrontUrl &&
+        other.nidBackUrl == nidBackUrl &&
+        other.defaultDashboard == defaultDashboard &&
+        _listEquals(other.availableRoles, availableRoles) &&
+        other.isActive == isActive &&
+        other.createdAt == createdAt &&
+        other.updatedAt == updatedAt;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    uid,
+    publicId,
+    name,
+    phoneNumber,
+    email,
+    photoUrl,
+    nidNumber,
+    dateOfBirth,
+    occupation,
+    gender,
+    maritalStatus,
+    nidFrontUrl,
+    nidBackUrl,
+    defaultDashboard,
+    Object.hashAll(availableRoles),
+    isActive,
+    createdAt,
+    updatedAt,
+  );
+
+  @override
+  String toString() {
+    return 'AppUser(uid: $uid, publicId: $publicId, name: $name, '
+        'defaultDashboard: $defaultDashboard, roles: $availableRoles, '
+        'isActive: $isActive)';
   }
 }

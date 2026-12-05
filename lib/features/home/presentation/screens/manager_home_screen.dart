@@ -50,18 +50,29 @@ class _ManagerHomeScreenState extends ConsumerState<ManagerHomeScreen> {
   }
 
   Stream<QuerySnapshot> _getAccessStream(String uid) {
-    if (_accessStream == null || _accessStreamUid != uid) {
-      _accessStreamUid = uid;
-      _accessStream = FirebaseFirestore.instance
-          .collection('managerAccess')
-          .where('userId', isEqualTo: uid)
-          .snapshots();
+    final normalizedUid = uid.trim();
+    if (_accessStream == null || _accessStreamUid != normalizedUid) {
+      _accessStreamUid = normalizedUid;
+      if (normalizedUid.isEmpty) {
+        _accessStream = const Stream<QuerySnapshot>.empty();
+      } else {
+        _accessStream = FirebaseFirestore.instance
+            .collection('managerAccess')
+            .where('userId', isEqualTo: normalizedUid)
+            .snapshots();
+      }
     }
     return _accessStream!;
   }
 
   void _ensurePropertyStreams(List<String> propIdList) {
-    final sorted = [...propIdList]..sort();
+    final sorted =
+        propIdList
+            .map((id) => id.trim())
+            .where((id) => id.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
     final key = sorted.join(',');
     if (_propStreamsKey == key) {
       return;
@@ -96,7 +107,7 @@ class _ManagerHomeScreenState extends ConsumerState<ManagerHomeScreen> {
   }
 
   Future<HomeDocList> _getOrFetchInvites(dynamic profile) {
-    final uid = profile.uid.toString().trim();
+    final uid = (profile?.uid ?? '').toString().trim();
     if (_invitesFuture == null || _cachedForUid != uid) {
       _cachedForUid = uid;
       _invitesFuture = _fetchPendingManagerInvitations(profile);
@@ -105,8 +116,11 @@ class _ManagerHomeScreenState extends ConsumerState<ManagerHomeScreen> {
   }
 
   void _refreshInvites(dynamic profile) {
+    if (!mounted) {
+      return;
+    }
     setState(() {
-      _cachedForUid = profile.uid.toString().trim();
+      _cachedForUid = (profile?.uid ?? '').toString().trim();
       _invitesFuture = _fetchPendingManagerInvitations(profile);
     });
   }
@@ -116,10 +130,10 @@ class _ManagerHomeScreenState extends ConsumerState<ManagerHomeScreen> {
     final col = FirebaseFirestore.instance.collection('managerInvitations');
     final results = <String, QueryDocumentSnapshot>{};
 
-    final uid = profile.uid.toString().trim();
-    final phone = (profile.phoneNumber ?? '').toString().trim();
-    final publicId = profile.publicId.toString().trim();
-    final email = (profile.email ?? '').toString().trim();
+    final uid = (profile?.uid ?? '').toString().trim();
+    final phone = (profile?.phoneNumber ?? '').toString().trim();
+    final publicId = (profile?.publicId ?? '').toString().trim();
+    final email = (profile?.email ?? '').toString().trim();
 
     final queries = <Future<QuerySnapshot>>[
       if (uid.isNotEmpty)
@@ -181,13 +195,14 @@ class _ManagerHomeScreenState extends ConsumerState<ManagerHomeScreen> {
       final data = homeAsMap(doc.data());
       final propertyId = (data['propertyId'] ?? '').toString().trim();
       final ownerId = (data['ownerId'] ?? '').toString().trim();
+      final userId = (profile?.uid ?? '').toString().trim();
 
       final batch = firestore.batch();
 
       batch.update(doc.reference, {
         'status': accept ? 'accepted' : 'rejected',
         'accessStatus': accept ? 'active' : 'rejected',
-        'managerUserId': profile.uid,
+        'managerUserId': userId,
         'managerName': profile.name,
         'managerGrihoId': profile.publicId,
         'managerPhone': profile.phoneNumber,
@@ -195,12 +210,12 @@ class _ManagerHomeScreenState extends ConsumerState<ManagerHomeScreen> {
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
-      if (accept && propertyId.isNotEmpty) {
+      if (accept && propertyId.isNotEmpty && userId.isNotEmpty) {
         final accessRef = firestore
             .collection('managerAccess')
-            .doc('${profile.uid}_$propertyId');
+            .doc('${userId}_$propertyId');
         batch.set(accessRef, {
-          'userId': profile.uid,
+          'userId': userId,
           'managerName': profile.name,
           'managerGrihoId': profile.publicId,
           'managerPhone': profile.phoneNumber,
@@ -216,7 +231,7 @@ class _ManagerHomeScreenState extends ConsumerState<ManagerHomeScreen> {
 
         final currentRoles = List<String>.from(profile.availableRoles ?? []);
         if (!currentRoles.contains('manager')) {
-          batch.update(firestore.collection('users').doc(profile.uid), {
+          batch.update(firestore.collection('users').doc(userId), {
             'availableRoles': FieldValue.arrayUnion(['manager']),
             'defaultDashboard': 'manager',
             'updatedAt': FieldValue.serverTimestamp(),
@@ -284,9 +299,9 @@ class _ManagerHomeScreenState extends ConsumerState<ManagerHomeScreen> {
         .map((doc) {
           final d = homeAsMap(doc.data());
           return NoticePropertyOption(
-            id: (d['propertyId'] ?? '').toString(),
+            id: (d['propertyId'] ?? '').toString().trim(),
             name: (d['propertyName'] ?? 'Building').toString(),
-            ownerId: (d['ownerId'] ?? '').toString(),
+            ownerId: (d['ownerId'] ?? '').toString().trim(),
           );
         })
         .where((p) => p.id.isNotEmpty)
@@ -297,7 +312,7 @@ class _ManagerHomeScreenState extends ConsumerState<ManagerHomeScreen> {
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => BuildingNoticesSheet(
-        actorUid: uid,
+        actorUid: uid.trim(),
         actorName: userName,
         actorRole: 'manager',
         properties: props,
@@ -445,14 +460,18 @@ class _ManagerHomeScreenState extends ConsumerState<ManagerHomeScreen> {
                                         .toString();
                                     if (status != 'paid' &&
                                         status != 'cancelled') {
-                                      final amount = (d['amount'] is num)
-                                          ? (d['amount'] as num).toDouble()
+                                      final rawAmt = d['amount'];
+                                      final rawPaid = d['paidAmount'];
+                                      final amount =
+                                          (rawAmt is num && rawAmt.isFinite)
+                                          ? rawAmt.toDouble()
                                           : 0.0;
-                                      final paid = (d['paidAmount'] is num)
-                                          ? (d['paidAmount'] as num).toDouble()
+                                      final paid =
+                                          (rawPaid is num && rawPaid.isFinite)
+                                          ? rawPaid.toDouble()
                                           : 0.0;
                                       final rem = amount - paid;
-                                      if (rem > 0) {
+                                      if (rem > 0.001) {
                                         totalUnpaidDue += rem;
                                         unpaidInvoicesCount++;
                                       }

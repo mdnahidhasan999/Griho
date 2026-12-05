@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../../domain/entities/app_user.dart';
 
 enum AuthUserDestination {
@@ -20,28 +21,31 @@ class AuthRoleResolver {
       return AuthUserDestination.completeProfile;
     }
 
-    final availableRoles = user.availableRoles
-        .map((role) => role.trim().toLowerCase())
-        .where((role) => role.isNotEmpty)
-        .toSet();
+    final validRoles = <String>{};
+    for (final rawRole in user.availableRoles) {
+      final normalized = rawRole.trim().toLowerCase();
+      if (normalized.isNotEmpty && _destinationForRole(normalized) != null) {
+        validRoles.add(normalized);
+      }
+    }
 
-    if (availableRoles.isEmpty) {
+    if (validRoles.isEmpty) {
       return AuthUserDestination.roleSelection;
     }
 
     final defaultDashboard = user.defaultDashboard?.trim().toLowerCase();
 
-    if (defaultDashboard != null && availableRoles.contains(defaultDashboard)) {
+    if (defaultDashboard != null && validRoles.contains(defaultDashboard)) {
       final destination = _destinationForRole(defaultDashboard);
       if (destination != null) {
         return destination;
       }
     }
 
-    // If the user has only a single role, route directly to it even if
+    // If the user has only a single valid role, route directly to it even if
     // defaultDashboard was unset or stale.
-    if (availableRoles.length == 1) {
-      final destination = _destinationForRole(availableRoles.first);
+    if (validRoles.length == 1) {
+      final destination = _destinationForRole(validRoles.first);
       if (destination != null) {
         return destination;
       }
@@ -70,7 +74,7 @@ class AuthRoleResolver {
   static bool canAccessRole(AppUser user, String role) {
     final normalizedRole = role.trim().toLowerCase();
 
-    if (normalizedRole.isEmpty) {
+    if (normalizedRole.isEmpty || _destinationForRole(normalizedRole) == null) {
       return false;
     }
 

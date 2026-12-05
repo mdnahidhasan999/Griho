@@ -38,6 +38,34 @@ class TenantInvitationController
     return const AsyncData(null);
   }
 
+  Future<TenantInvitation?> _runInvitationQuery(
+    Future<TenantInvitation?> Function() action,
+  ) async {
+    state = const AsyncLoading();
+
+    try {
+      final invitation = await action();
+      state = AsyncData(invitation);
+      return invitation;
+    } catch (error, stackTrace) {
+      state = AsyncError(error, stackTrace);
+      return null;
+    }
+  }
+
+  Future<bool> _runVoidAction(Future<void> Function() action) async {
+    state = const AsyncLoading();
+
+    try {
+      await action();
+      state = const AsyncData(null);
+      return true;
+    } catch (error, stackTrace) {
+      state = AsyncError(error, stackTrace);
+      return false;
+    }
+  }
+
   Future<TenantInvitation?> createInvitation({
     String? tenantId,
     required String propertyId,
@@ -47,11 +75,9 @@ class TenantInvitationController
     String? targetEmail,
     String? targetGrihoId,
     required double rentAmount,
-  }) async {
-    state = const AsyncLoading();
-
-    try {
-      final invitation = await _createInvitation(
+  }) {
+    return _runInvitationQuery(
+      () => _createInvitation(
         tenantId: tenantId,
         propertyId: propertyId,
         unitId: unitId,
@@ -60,105 +86,36 @@ class TenantInvitationController
         targetEmail: targetEmail,
         targetGrihoId: targetGrihoId,
         rentAmount: rentAmount,
-      );
-
-      state = AsyncData(invitation);
-      return invitation;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return null;
-    }
+      ),
+    );
   }
 
-  Future<TenantInvitation?> getInvitation(String invitationId) async {
-    state = const AsyncLoading();
-
-    try {
-      final invitation = await _getInvitation(invitationId);
-      state = AsyncData(invitation);
-      return invitation;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return null;
-    }
+  Future<TenantInvitation?> getInvitation(String invitationId) {
+    return _runInvitationQuery(() => _getInvitation(invitationId));
   }
 
-  Future<TenantInvitation?> getInvitationByToken(String token) async {
-    state = const AsyncLoading();
-
-    try {
-      final invitation = await _getInvitationByToken(token);
-      state = AsyncData(invitation);
-      return invitation;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return null;
-    }
+  Future<TenantInvitation?> getInvitationByToken(String token) {
+    return _runInvitationQuery(() => _getInvitationByToken(token));
   }
 
-  Future<TenantInvitation?> getPendingInvitation(String tenantId) async {
-    state = const AsyncLoading();
-
-    try {
-      final invitation = await _getPendingInvitation(tenantId);
-      state = AsyncData(invitation);
-      return invitation;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return null;
-    }
+  Future<TenantInvitation?> getPendingInvitation(String tenantId) {
+    return _runInvitationQuery(() => _getPendingInvitation(tenantId));
   }
 
-  Future<TenantInvitation?> getPendingInvitationByPhone(String phone) async {
-    state = const AsyncLoading();
-
-    try {
-      final invitation = await _getPendingInvitationByPhone(phone);
-      state = AsyncData(invitation);
-      return invitation;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return null;
-    }
+  Future<TenantInvitation?> getPendingInvitationByPhone(String phone) {
+    return _runInvitationQuery(() => _getPendingInvitationByPhone(phone));
   }
 
-  Future<bool> acceptInvitation(String invitationId) async {
-    state = const AsyncLoading();
-
-    try {
-      await _acceptInvitation(invitationId);
-      state = const AsyncData(null);
-      return true;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return false;
-    }
+  Future<bool> acceptInvitation(String invitationId) {
+    return _runVoidAction(() => _acceptInvitation(invitationId));
   }
 
-  Future<bool> cancelInvitation(String invitationId) async {
-    state = const AsyncLoading();
-
-    try {
-      await _cancelInvitation(invitationId);
-      state = const AsyncData(null);
-      return true;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return false;
-    }
+  Future<bool> cancelInvitation(String invitationId) {
+    return _runVoidAction(() => _cancelInvitation(invitationId));
   }
 
-  Future<bool> expireInvitation(String invitationId) async {
-    state = const AsyncLoading();
-
-    try {
-      await _expireInvitation(invitationId);
-      state = const AsyncData(null);
-      return true;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return false;
-    }
+  Future<bool> expireInvitation(String invitationId) {
+    return _runVoidAction(() => _expireInvitation(invitationId));
   }
 
   void clear() {

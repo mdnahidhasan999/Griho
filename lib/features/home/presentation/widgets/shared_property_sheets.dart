@@ -48,8 +48,15 @@ class _OpenIssuesBannerState extends State<OpenIssuesBanner> {
   String _streamKey = '';
 
   void _ensureStream() {
-    final values = widget.filterValues.take(10).toList()..sort();
-    final key = '${widget.filterField}:${values.join(',')}';
+    final values =
+        widget.filterValues
+            .map((v) => v.trim())
+            .where((v) => v.isNotEmpty)
+            .toSet()
+            .take(10)
+            .toList()
+          ..sort();
+    final key = '${widget.filterField.trim()}:${values.join(',')}';
     if (_stream != null && _streamKey == key) {
       return;
     }
@@ -61,7 +68,7 @@ class _OpenIssuesBannerState extends State<OpenIssuesBanner> {
     }
 
     final col = FirebaseFirestore.instance.collection('maintenanceRequests');
-    final baseQuery = widget.filterField == 'ownerId'
+    final baseQuery = widget.filterField.trim() == 'ownerId'
         ? col.where('ownerId', isEqualTo: values.first)
         : col.where('propertyId', whereIn: values);
 
@@ -166,20 +173,45 @@ class BuildingMaintenanceSheet extends StatefulWidget {
 
 class _BuildingMaintenanceSheetState extends State<BuildingMaintenanceSheet> {
   Stream<QuerySnapshot>? _issuesStream;
+  String _streamKey = '';
+
+  void _ensureIssuesStream() {
+    final values =
+        widget.filterValues
+            .map((v) => v.trim())
+            .where((v) => v.isNotEmpty)
+            .toSet()
+            .take(10)
+            .toList()
+          ..sort();
+    final key = '${widget.filterField.trim()}:${values.join(',')}';
+    if (_streamKey == key) {
+      return;
+    }
+    _streamKey = key;
+
+    if (values.isEmpty) {
+      _issuesStream = null;
+      return;
+    }
+
+    final col = FirebaseFirestore.instance.collection('maintenanceRequests');
+    final query = widget.filterField.trim() == 'ownerId'
+        ? col.where('ownerId', isEqualTo: values.first)
+        : col.where('propertyId', whereIn: values);
+    _issuesStream = query.limit(50).snapshots();
+  }
 
   @override
   void initState() {
     super.initState();
-    if (widget.filterValues.isNotEmpty) {
-      final col = FirebaseFirestore.instance.collection('maintenanceRequests');
-      final query = widget.filterField == 'ownerId'
-          ? col.where('ownerId', isEqualTo: widget.filterValues.first)
-          : col.where(
-              'propertyId',
-              whereIn: widget.filterValues.take(10).toList(),
-            );
-      _issuesStream = query.limit(50).snapshots();
-    }
+    _ensureIssuesStream();
+  }
+
+  @override
+  void didUpdateWidget(covariant BuildingMaintenanceSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _ensureIssuesStream();
   }
 
   Future<void> _updateIssue(DocumentSnapshot doc, String nextStatus) async {
@@ -231,11 +263,14 @@ class _BuildingMaintenanceSheetState extends State<BuildingMaintenanceSheet> {
         child: StreamBuilder<QuerySnapshot>(
           stream: stream,
           builder: (context, snap) {
-            if (!snap.hasData) {
+            if (snap.connectionState == ConnectionState.waiting &&
+                !snap.hasData) {
               return const GrihoLoadingView(message: 'Loading issues...');
             }
 
-            final docs = [...snap.data!.docs];
+            final docs = [
+              ...(snap.data?.docs ?? const <QueryDocumentSnapshot>[]),
+            ];
             docs.sort((a, b) {
               final at = homeAsMap(a.data())['createdAt'];
               final bt = homeAsMap(b.data())['createdAt'];
@@ -400,7 +435,7 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
   void initState() {
     super.initState();
     _selectedPropertyId = widget.properties.isNotEmpty
-        ? widget.properties.first.id
+        ? widget.properties.first.id.trim()
         : '';
   }
 
@@ -412,11 +447,15 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
   }
 
   Stream<QuerySnapshot> _getNoticesStream(String propertyId) {
-    if (_noticesStream == null || _noticesStreamPropId != propertyId) {
-      _noticesStreamPropId = propertyId;
+    final trimmed = propertyId.trim();
+    if (trimmed.isEmpty) {
+      return const Stream<QuerySnapshot>.empty();
+    }
+    if (_noticesStream == null || _noticesStreamPropId != trimmed) {
+      _noticesStreamPropId = trimmed;
       _noticesStream = FirebaseFirestore.instance
           .collection('buildingNotices')
-          .where('propertyId', isEqualTo: propertyId)
+          .where('propertyId', isEqualTo: trimmed)
           .limit(40)
           .snapshots();
     }
@@ -424,9 +463,14 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
   }
 
   Future<void> _publishNotice() async {
+    if (_posting) {
+      return;
+    }
+
     final title = _titleCtrl.text.trim();
     final message = _messageCtrl.text.trim();
-    if (_selectedPropertyId.isEmpty || title.isEmpty || message.isEmpty) {
+    final trimmedSelected = _selectedPropertyId.trim();
+    if (trimmedSelected.isEmpty || title.isEmpty || message.isEmpty) {
       GrihoFeedback.showError(
         context,
         'Please select a building and enter title & message.',
@@ -435,7 +479,7 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
     }
 
     final prop = widget.properties.firstWhere(
-      (p) => p.id == _selectedPropertyId,
+      (p) => p.id.trim() == trimmedSelected,
       orElse: () => widget.properties.first,
     );
 
@@ -461,7 +505,7 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
         'title': title,
         'message': message,
         'priority': _priority,
-        'postedByUid': widget.actorUid,
+        'postedByUid': widget.actorUid.trim(),
         'postedByName': widget.actorName,
         'postedByRole': widget.actorRole,
         'createdAt': FieldValue.serverTimestamp(),
@@ -485,6 +529,21 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
     }
   }
 
+  Future<void> _deleteNotice(DocumentSnapshot doc) async {
+    try {
+      await doc.reference.delete();
+      if (!mounted) {
+        return;
+      }
+      GrihoFeedback.showInfo(context, 'Notice deleted.');
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      GrihoFeedback.showError(context, 'Could not delete notice: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -503,10 +562,11 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
       );
     }
 
+    final trimmedSelected = _selectedPropertyId.trim();
     final activePropId =
-        widget.properties.any((p) => p.id == _selectedPropertyId)
-        ? _selectedPropertyId
-        : widget.properties.first.id;
+        widget.properties.any((p) => p.id.trim() == trimmedSelected)
+        ? trimmedSelected
+        : widget.properties.first.id.trim();
 
     return SafeArea(
       child: Padding(
@@ -540,14 +600,14 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
                   items: widget.properties
                       .map(
                         (p) => DropdownMenuItem<String>(
-                          value: p.id,
+                          value: p.id.trim(),
                           child: Text(p.name),
                         ),
                       )
                       .toList(),
                   onChanged: (v) {
-                    if (v != null) {
-                      setState(() => _selectedPropertyId = v);
+                    if (v != null && mounted) {
+                      setState(() => _selectedPropertyId = v.trim());
                     }
                   },
                 ),
@@ -568,46 +628,22 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
                 maxLines: 2,
                 textCapitalization: TextCapitalization.sentences,
               ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _priority,
-                      decoration: const InputDecoration(
-                        labelText: 'Urgency Level',
-                        isDense: true,
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'normal',
-                          child: Text('Normal'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'important',
-                          child: Text('Important'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'urgent',
-                          child: Text('Urgent'),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) {
-                          setState(() => _priority = v);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  GrihoPrimaryButton(
-                    label: 'Publish',
-                    icon: Iconsax.send_2,
-                    isLoading: _posting,
-                    fullWidth: false,
-                    onPressed: _publishNotice,
-                  ),
-                ],
+              const SizedBox(height: 12),
+              _SheetUrgencySelector(
+                selected: _priority,
+                enabled: !_posting,
+                onChanged: (v) {
+                  if (mounted) {
+                    setState(() => _priority = v);
+                  }
+                },
+              ),
+              const SizedBox(height: 14),
+              GrihoPrimaryButton(
+                label: _posting ? 'Publishing...' : 'Publish',
+                icon: Iconsax.send_2,
+                isLoading: _posting,
+                onPressed: _publishNotice,
               ),
               const Divider(height: 28),
               const Text(
@@ -618,13 +654,16 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
               StreamBuilder<QuerySnapshot>(
                 stream: _getNoticesStream(activePropId),
                 builder: (context, snap) {
-                  if (!snap.hasData) {
+                  if (snap.connectionState == ConnectionState.waiting &&
+                      !snap.hasData) {
                     return const Padding(
                       padding: EdgeInsets.symmetric(vertical: 20),
                       child: GrihoLoadingView(message: 'Loading notices...'),
                     );
                   }
-                  final docs = [...snap.data!.docs];
+                  final docs = [
+                    ...(snap.data?.docs ?? const <QueryDocumentSnapshot>[]),
+                  ];
                   docs.sort((a, b) {
                     final at = homeAsMap(a.data())['createdAt'];
                     final bt = homeAsMap(b.data())['createdAt'];
@@ -688,16 +727,7 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
                                     size: 19,
                                     color: GrihoColors.error,
                                   ),
-                                  onPressed: () async {
-                                    await doc.reference.delete();
-                                    if (!context.mounted) {
-                                      return;
-                                    }
-                                    GrihoFeedback.showInfo(
-                                      context,
-                                      'Notice deleted.',
-                                    );
-                                  },
+                                  onPressed: () => _deleteNotice(doc),
                                 ),
                               ),
                             );
@@ -711,6 +741,153 @@ class _BuildingNoticesSheetState extends State<BuildingNoticesSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _SheetUrgencyItem {
+  const _SheetUrgencyItem({
+    required this.value,
+    required this.label,
+    required this.icon,
+    required this.tone,
+  });
+
+  final String value;
+  final String label;
+  final IconData icon;
+  final String tone;
+}
+
+class _SheetUrgencySelector extends StatelessWidget {
+  const _SheetUrgencySelector({
+    required this.selected,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final String selected;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+
+  static const List<_SheetUrgencyItem> _options = <_SheetUrgencyItem>[
+    _SheetUrgencyItem(
+      value: 'normal',
+      label: 'Normal',
+      icon: Iconsax.info_circle,
+      tone: 'primary',
+    ),
+    _SheetUrgencyItem(
+      value: 'important',
+      label: 'Important',
+      icon: Iconsax.notification_status,
+      tone: 'warning',
+    ),
+    _SheetUrgencyItem(
+      value: 'urgent',
+      label: 'Urgent',
+      icon: Iconsax.danger,
+      tone: 'error',
+    ),
+  ];
+
+  Color _accentForTone(BuildContext context, String tone) {
+    switch (tone) {
+      case 'warning':
+        return GrihoColors.warning;
+      case 'error':
+        return GrihoColors.error;
+      default:
+        return Theme.of(context).colorScheme.primary;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Urgency Level',
+          style: theme.textTheme.labelLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            for (var i = 0; i < _options.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Expanded(
+                child: Builder(
+                  builder: (context) {
+                    final opt = _options[i];
+                    final isSelected = selected == opt.value;
+                    final accent = _accentForTone(context, opt.tone);
+
+                    return Material(
+                      color: isSelected
+                          ? accent.withValues(alpha: 0.14)
+                          : theme.colorScheme.surfaceContainerLow,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(
+                          color: isSelected
+                              ? accent
+                              : theme.colorScheme.outlineVariant,
+                          width: isSelected ? 1.6 : 1.0,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: enabled ? () => onChanged(opt.value) : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 11,
+                            horizontal: 8,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                opt.icon,
+                                size: 16,
+                                color: isSelected
+                                    ? accent
+                                    : theme.colorScheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  opt.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: isSelected
+                                        ? FontWeight.w900
+                                        : FontWeight.w600,
+                                    color: isSelected
+                                        ? accent
+                                        : theme.colorScheme.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
     );
   }
 }

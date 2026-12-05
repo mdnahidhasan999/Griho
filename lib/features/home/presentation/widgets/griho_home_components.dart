@@ -108,17 +108,18 @@ class GrihoHeroCard extends StatelessWidget {
           const SizedBox(height: 16),
           Row(
             children: [
-              for (final m in metrics)
+              for (var i = 0; i < metrics.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        m.value,
+                        metrics[i].value,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: m.highlight
+                          color: metrics[i].highlight
                               ? GrihoColors.softMint
                               : Colors.white,
                           fontSize: 19,
@@ -126,7 +127,7 @@ class GrihoHeroCard extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        m.label,
+                        metrics[i].label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -138,6 +139,7 @@ class GrihoHeroCard extends StatelessWidget {
                     ],
                   ),
                 ),
+              ],
             ],
           ),
         ],
@@ -367,13 +369,18 @@ abstract final class GrihoStaffInviteService {
     required dynamic profile,
     required String staffRole,
   }) async {
+    final normalizedRole = staffRole.trim().toLowerCase();
+    if (normalizedRole.isEmpty) {
+      return const <QueryDocumentSnapshot>[];
+    }
+
     final col = FirebaseFirestore.instance.collection('staffInvitations');
     final results = <String, QueryDocumentSnapshot>{};
 
-    final uid = profile.uid.toString().trim();
-    final phone = (profile.phoneNumber ?? '').toString().trim();
-    final publicId = profile.publicId.toString().trim();
-    final email = (profile.email ?? '').toString().trim();
+    final uid = (profile?.uid ?? '').toString().trim();
+    final phone = (profile?.phoneNumber ?? '').toString().trim();
+    final publicId = (profile?.publicId ?? '').toString().trim();
+    final email = (profile?.email ?? '').toString().trim();
 
     final queries = <Future<QuerySnapshot>>[
       if (uid.isNotEmpty)
@@ -404,8 +411,11 @@ abstract final class GrihoStaffInviteService {
           final snap = await q;
           for (final doc in snap.docs) {
             final data = homeAsMap(doc.data());
-            final role = (data['staffRole'] ?? '').toString();
-            if (role == staffRole) {
+            final role = (data['staffRole'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            if (role == normalizedRole) {
               results[doc.id] = doc;
             }
           }
@@ -422,6 +432,12 @@ abstract final class GrihoStaffInviteService {
     required String staffRole,
     required bool accept,
   }) async {
+    final normalizedRole = staffRole.trim().toLowerCase();
+    final userId = (profile?.uid ?? '').toString().trim();
+    if (normalizedRole.isEmpty || userId.isEmpty) {
+      throw StateError('Invalid staff role or user profile.');
+    }
+
     final authUser = FirebaseAuth.instance.currentUser;
     await authUser?.reload();
     if (!(FirebaseAuth.instance.currentUser?.emailVerified ?? false)) {
@@ -440,7 +456,7 @@ abstract final class GrihoStaffInviteService {
     batch.update(doc.reference, {
       'status': accept ? 'accepted' : 'rejected',
       'accessStatus': accept ? 'active' : 'rejected',
-      'staffUserId': profile.uid,
+      'staffUserId': userId,
       'staffName': profile.name,
       'staffGrihoId': profile.publicId,
       'staffPhone': profile.phoneNumber,
@@ -451,13 +467,13 @@ abstract final class GrihoStaffInviteService {
     if (accept && propertyId.isNotEmpty) {
       final accessRef = firestore
           .collection('staffAccess')
-          .doc('${profile.uid}_${propertyId}_$staffRole');
+          .doc('${userId}_${propertyId}_$normalizedRole');
       batch.set(accessRef, {
-        'userId': profile.uid,
+        'userId': userId,
         'staffName': profile.name,
         'staffGrihoId': profile.publicId,
         'staffPhone': profile.phoneNumber,
-        'staffRole': staffRole,
+        'staffRole': normalizedRole,
         'ownerId': ownerId,
         'propertyId': propertyId,
         'propertyName': data['propertyName'] ?? 'Assigned Building',
@@ -468,11 +484,13 @@ abstract final class GrihoStaffInviteService {
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
-      final currentRoles = List<String>.from(profile.availableRoles ?? []);
-      if (!currentRoles.contains(staffRole)) {
-        batch.update(firestore.collection('users').doc(profile.uid), {
-          'availableRoles': FieldValue.arrayUnion([staffRole]),
-          'defaultDashboard': staffRole,
+      final currentRoles = List<String>.from(
+        profile.availableRoles ?? const <String>[],
+      ).map((r) => r.trim().toLowerCase()).toSet();
+      if (!currentRoles.contains(normalizedRole)) {
+        batch.update(firestore.collection('users').doc(userId), {
+          'availableRoles': FieldValue.arrayUnion([normalizedRole]),
+          'defaultDashboard': normalizedRole,
           'updatedAt': FieldValue.serverTimestamp(),
         });
       }

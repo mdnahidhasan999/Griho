@@ -16,7 +16,6 @@ class ChangeFloorRent {
     required DateTime effectiveFrom,
   }) async {
     final normalizedPropertyId = propertyId.trim();
-
     final normalizedOwnerId = ownerId.trim();
 
     if (normalizedPropertyId.isEmpty) {
@@ -31,7 +30,7 @@ class ChangeFloorRent {
       throw ArgumentError('Floor number must be at least 1.');
     }
 
-    if (amount <= 0) {
+    if (!amount.isFinite || amount <= 0) {
       throw ArgumentError('Rent adjustment amount must be greater than zero.');
     }
 

@@ -47,7 +47,7 @@ class _OwnerHomeScreenState extends ConsumerState<OwnerHomeScreen> {
       showDragHandle: true,
       builder: (_) => BuildingMaintenanceSheet(
         filterField: 'ownerId',
-        filterValues: [ownerId],
+        filterValues: [ownerId.trim()],
         actorName: ownerName,
         actorRole: 'owner',
       ),
@@ -65,15 +65,15 @@ class _OwnerHomeScreenState extends ConsumerState<OwnerHomeScreen> {
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => BuildingNoticesSheet(
-        actorUid: uid,
+        actorUid: uid.trim(),
         actorName: userName,
         actorRole: 'owner',
         properties: properties
             .map(
               (p) => NoticePropertyOption(
-                id: p.id,
+                id: p.id.trim(),
                 name: p.name,
-                ownerId: p.ownerId,
+                ownerId: p.ownerId.trim(),
               ),
             )
             .toList(),
@@ -131,8 +131,9 @@ class _OwnerHomeScreenState extends ConsumerState<OwnerHomeScreen> {
             );
           }
 
+          final ownerUid = profile.uid.trim();
           final ownedProps = properties
-              .where((p) => p.ownerId == profile.uid)
+              .where((p) => p.ownerId.trim() == ownerUid)
               .toList();
 
           return RefreshIndicator(
@@ -140,6 +141,9 @@ class _OwnerHomeScreenState extends ConsumerState<OwnerHomeScreen> {
               ref.invalidate(currentUserProfileProvider);
               ref.invalidate(currentOwnerPropertiesProvider);
               ref.invalidate(ownerTenantsProvider);
+              ref.invalidate(ownerManagersProvider);
+              ref.invalidate(ownerStaffProvider);
+              ref.invalidate(ownerWorkOrdersProvider);
               await ref.read(currentUserProfileProvider.future);
             },
             child: ListView(
@@ -153,11 +157,11 @@ class _OwnerHomeScreenState extends ConsumerState<OwnerHomeScreen> {
                 const SizedBox(height: 16),
                 OpenIssuesBanner(
                   filterField: 'ownerId',
-                  filterValues: [profile.uid],
+                  filterValues: [ownerUid],
                   onTap: () =>
-                      _openMaintenanceSheet(context, profile.uid, profile.name),
+                      _openMaintenanceSheet(context, ownerUid, profile.name),
                 ),
-                _OwnerSummaryCard(ownerUid: profile.uid),
+                _OwnerSummaryCard(ownerUid: ownerUid),
                 const SizedBox(height: 14),
                 const _PrimaryActions(),
                 const SizedBox(height: 22),
@@ -197,7 +201,7 @@ class _OwnerHomeScreenState extends ConsumerState<OwnerHomeScreen> {
                       color: Colors.deepOrange,
                       onTap: () => _openMaintenanceSheet(
                         context,
-                        profile.uid,
+                        ownerUid,
                         profile.name,
                       ),
                     ),
@@ -208,7 +212,7 @@ class _OwnerHomeScreenState extends ConsumerState<OwnerHomeScreen> {
                       color: GrihoColors.warning,
                       onTap: () => _openNoticesSheet(
                         context,
-                        profile.uid,
+                        ownerUid,
                         profile.name,
                         ownedProps,
                       ),
@@ -269,8 +273,8 @@ class _OwnerSummaryCard extends ConsumerStatefulWidget {
 }
 
 class _OwnerSummaryCardState extends ConsumerState<_OwnerSummaryCard> {
-  late Stream<QuerySnapshot> _ratesStream;
-  late Stream<QuerySnapshot> _billsStream;
+  Stream<QuerySnapshot> _ratesStream = const Stream<QuerySnapshot>.empty();
+  Stream<QuerySnapshot> _billsStream = const Stream<QuerySnapshot>.empty();
 
   @override
   void initState() {
@@ -281,32 +285,50 @@ class _OwnerSummaryCardState extends ConsumerState<_OwnerSummaryCard> {
   @override
   void didUpdateWidget(covariant _OwnerSummaryCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.ownerUid != widget.ownerUid) {
+    if (oldWidget.ownerUid.trim() != widget.ownerUid.trim()) {
       _initStreams(widget.ownerUid);
     }
   }
 
   void _initStreams(String uid) {
+    final normalizedUid = uid.trim();
+    if (normalizedUid.isEmpty) {
+      _ratesStream = const Stream<QuerySnapshot>.empty();
+      _billsStream = const Stream<QuerySnapshot>.empty();
+      return;
+    }
+
     final db = FirebaseFirestore.instance;
     _ratesStream = db
         .collection('rentRates')
-        .where('ownerId', isEqualTo: uid)
+        .where('ownerId', isEqualTo: normalizedUid)
         .snapshots();
     _billsStream = db
         .collection('monthlyBills')
-        .where('ownerId', isEqualTo: uid)
+        .where('ownerId', isEqualTo: normalizedUid)
         .snapshots();
   }
 
   @override
   Widget build(BuildContext context) {
+    final normalizedOwnerUid = widget.ownerUid.trim();
     final properties =
         ref.watch(currentOwnerPropertiesProvider).value ?? const <Property>[];
-    final owned = properties.where((p) => p.ownerId == widget.ownerUid).length;
+    final ownedPropertyIds = properties
+        .where((p) => p.ownerId.trim() == normalizedOwnerUid)
+        .map((p) => p.id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final owned = ownedPropertyIds.length;
 
     final tenants = ref.watch(ownerTenantsProvider).value ?? const <Tenant>[];
     final activeTenants = tenants
-        .where((t) => t.status == TenantStatus.active)
+        .where(
+          (t) =>
+              t.status == TenantStatus.active &&
+              (ownedPropertyIds.isEmpty ||
+                  ownedPropertyIds.contains(t.propertyId.trim())),
+        )
         .length;
 
     return StreamBuilder<QuerySnapshot>(
@@ -325,9 +347,19 @@ class _OwnerSummaryCardState extends ConsumerState<_OwnerSummaryCard> {
               final amount = m['amount'];
               final fromRaw = m['effectiveFrom'];
               final toRaw = m['effectiveTo'];
-              final unitId = (m['unitId'] ?? '').toString();
+              final unitId = (m['unitId'] ?? '').toString().trim();
+              final propId = (m['propertyId'] ?? '').toString().trim();
 
-              if (amount is! num || fromRaw is! Timestamp || unitId.isEmpty) {
+              if (amount is! num ||
+                  !amount.isFinite ||
+                  fromRaw is! Timestamp ||
+                  unitId.isEmpty) {
+                continue;
+              }
+
+              if (ownedPropertyIds.isNotEmpty &&
+                  propId.isNotEmpty &&
+                  !ownedPropertyIds.contains(propId)) {
                 continue;
               }
 
@@ -581,7 +613,7 @@ class _BuildingsStrip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final uid = ref.watch(currentUserProfileProvider).value?.uid;
+    final uid = ref.watch(currentUserProfileProvider).value?.uid.trim();
 
     return ref
         .watch(currentOwnerPropertiesProvider)
@@ -589,9 +621,9 @@ class _BuildingsStrip extends ConsumerWidget {
           loading: () => const LinearProgressIndicator(),
           error: (e, _) => Text('Unable to load buildings: $e'),
           data: (all) {
-            final owned = uid == null
+            final owned = (uid == null || uid.isEmpty)
                 ? all
-                : all.where((p) => p.ownerId == uid).toList();
+                : all.where((p) => p.ownerId.trim() == uid).toList();
 
             if (owned.isEmpty) {
               return const GrihoStatusState(

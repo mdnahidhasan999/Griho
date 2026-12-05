@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../domain/entities/monthly_rent.dart';
@@ -47,7 +48,6 @@ class MonthlyRentModel extends MonthlyRent {
       monthlyRate: _readRequiredDouble(data, 'monthlyRate'),
       amount: _readRequiredDouble(data, 'amount'),
       paidAmount: _readOptionalNonNegativeDouble(data, 'paidAmount'),
-
       chargeableDays: _readRequiredPositiveInt(data, 'chargeableDays'),
       daysInBillingPeriod: _readRequiredPositiveInt(
         data,
@@ -125,7 +125,7 @@ class MonthlyRentModel extends MonthlyRent {
 
     final result = value.toDouble();
 
-    if (result <= 0) {
+    if (!result.isFinite || result <= 0) {
       throw StateError(
         'Monthly rent field "$field" must be greater than zero.',
       );
@@ -146,7 +146,7 @@ class MonthlyRentModel extends MonthlyRent {
 
     final result = value.toDouble();
 
-    if (result <= 0) {
+    if (!result.isFinite || result <= 0) {
       throw StateError(
         'Monthly rent field "$field" must be greater than zero.',
       );
@@ -161,7 +161,6 @@ class MonthlyRentModel extends MonthlyRent {
   ) {
     final value = data[field];
 
-    // Backward compatibility for old monthly rent documents.
     if (value == null) {
       return 0;
     }
@@ -182,7 +181,7 @@ class MonthlyRentModel extends MonthlyRent {
   static int _readRequiredPositiveInt(Map<String, dynamic> data, String field) {
     final value = data[field];
 
-    if (value is! num || value % 1 != 0) {
+    if (value is! num || !value.isFinite || value % 1 != 0) {
       throw StateError('Monthly rent field "$field" is missing or invalid.');
     }
 
@@ -213,13 +212,18 @@ class MonthlyRentModel extends MonthlyRent {
   static MonthlyRentStatus _readStatus(Map<String, dynamic> data) {
     final value = data['status'];
 
-    if (value is! String) {
+    if (value is! String || value.trim().isEmpty) {
       throw StateError('Monthly rent field "status" is missing or invalid.');
     }
 
-    return MonthlyRentStatus.values.firstWhere(
-      (status) => status.name == value,
-      orElse: () => throw StateError('Unknown monthly rent status: $value'),
-    );
+    final normalized = value.trim().toLowerCase();
+
+    for (final status in MonthlyRentStatus.values) {
+      if (status.name.toLowerCase() == normalized) {
+        return status;
+      }
+    }
+
+    throw StateError('Unknown monthly rent status: $value');
   }
 }

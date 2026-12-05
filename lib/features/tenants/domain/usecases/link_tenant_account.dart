@@ -7,6 +7,19 @@ class LinkTenantAccount {
   const LinkTenantAccount({required this._repository});
 
   Future<Tenant> call({required String tenantId, required String userId}) {
-    return _repository.linkTenantAccount(tenantId: tenantId, userId: userId);
+    final normalizedTenantId = tenantId.trim();
+    if (normalizedTenantId.isEmpty) {
+      throw ArgumentError('Tenant ID cannot be empty.');
+    }
+
+    final normalizedUserId = userId.trim();
+    if (normalizedUserId.isEmpty) {
+      throw ArgumentError('User ID cannot be empty.');
+    }
+
+    return _repository.linkTenantAccount(
+      tenantId: normalizedTenantId,
+      userId: normalizedUserId,
+    );
   }
 }

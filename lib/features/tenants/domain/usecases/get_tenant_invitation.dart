@@ -7,6 +7,11 @@ class GetTenantInvitation {
   const GetTenantInvitation({required this._repository});
 
   Future<TenantInvitation?> call(String invitationId) {
-    return _repository.getInvitationById(invitationId);
+    final normalizedId = invitationId.trim();
+    if (normalizedId.isEmpty) {
+      throw ArgumentError('Invitation ID cannot be empty.');
+    }
+
+    return _repository.getInvitationById(normalizedId);
   }
 }

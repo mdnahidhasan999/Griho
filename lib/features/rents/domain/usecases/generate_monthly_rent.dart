@@ -70,8 +70,13 @@ class GenerateMonthlyRent {
     // tenancyEnd   = inclusive
     // ------------------------------------------------------------------------
 
-    if (request.tenancyEnd != null &&
-        request.tenancyEnd!.isBefore(request.tenancyStart)) {
+    final normalizedTenancyStart = _dateOnly(request.tenancyStart);
+    final normalizedTenancyEnd = request.tenancyEnd == null
+        ? null
+        : _dateOnly(request.tenancyEnd!);
+
+    if (normalizedTenancyEnd != null &&
+        normalizedTenancyEnd.isBefore(normalizedTenancyStart)) {
       throw ArgumentError('Tenancy end cannot be before tenancy start.');
     }
 
@@ -150,6 +155,12 @@ class GenerateMonthlyRent {
           billingPeriodStart: request.billingPeriodStart,
         );
 
+    final trimmedTenantUserId = request.tenantUserId?.trim();
+    final normalizedTenantUserId =
+        (trimmedTenantUserId == null || trimmedTenantUserId.isEmpty)
+        ? null
+        : trimmedTenantUserId;
+
     final createdRents = <MonthlyRent>[];
 
     // ------------------------------------------------------------------------
@@ -222,7 +233,7 @@ class GenerateMonthlyRent {
         propertyId: propertyId,
         unitId: unitId,
         tenantId: tenantId,
-        tenantUserId: request.tenantUserId,
+        tenantUserId: normalizedTenantUserId,
         rentRateId: matchingRate.id,
         monthlyRate: calculation.monthlyRate,
         amount: calculation.amount,
@@ -261,7 +272,7 @@ class GenerateMonthlyRent {
       }
     }
 
-    return createdRents;
+    return List.unmodifiable(createdRents);
   }
 
   // ==========================================================================

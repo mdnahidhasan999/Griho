@@ -1,6 +1,10 @@
+// noinspection SpellCheckingInspection
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../domain/entities/property.dart';
+
+typedef PropertyModelJson = Map<String, dynamic>;
+typedef PropertyModelDoc = DocumentSnapshot<PropertyModelJson>;
 
 class PropertyModel extends Property {
   const PropertyModel({
@@ -35,53 +39,60 @@ class PropertyModel extends Property {
     );
   }
 
-  factory PropertyModel.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> document,
-  ) {
+  factory PropertyModel.fromFirestore(PropertyModelDoc document) {
     final data = document.data();
 
     if (data == null) {
       throw StateError('Property document ${document.id} contains no data.');
     }
 
+    final createdAt = _readDateTime(
+      data,
+      'createdAt',
+      fallback: DateTime.now(),
+    );
+    final updatedAt = _readDateTime(data, 'updatedAt', fallback: createdAt);
+
     return PropertyModel(
       id: document.id,
-
       propertyCode: _readPropertyCode(data, document.id),
-
       ownerId: _readRequiredString(data, 'ownerId'),
-
       name: _readRequiredString(data, 'name'),
-
       address: _readOptionalString(data, 'address'),
-
       description: _readOptionalString(data, 'description'),
-
       type: _propertyTypeFromString(_readRequiredString(data, 'type')),
-
       status: _propertyStatusFromString(_readRequiredString(data, 'status')),
-
       numberOfFloors: _readNumberOfFloors(data),
-
       tenantUserIds: _readTenantUserIds(data),
-
-      createdAt: _readDateTime(data, 'createdAt'),
-
-      updatedAt: _readDateTime(data, 'updatedAt'),
+      createdAt: createdAt,
+      updatedAt: updatedAt,
     );
   }
 
-  Map<String, dynamic> toFirestore() {
+  PropertyModelJson toFirestore() {
+    final normalizedAddress = address?.trim();
+    final normalizedDescription = description?.trim();
+    final normalizedTenantIds = tenantUserIds
+        .map((uid) => uid.trim())
+        .where((uid) => uid.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+
     return {
-      'propertyCode': propertyCode,
-      'ownerId': ownerId,
-      'name': name,
-      'address': address,
-      'description': description,
+      'propertyCode': propertyCode.trim(),
+      'ownerId': ownerId.trim(),
+      'name': name.trim(),
+      'address': (normalizedAddress == null || normalizedAddress.isEmpty)
+          ? null
+          : normalizedAddress,
+      'description':
+          (normalizedDescription == null || normalizedDescription.isEmpty)
+          ? null
+          : normalizedDescription,
       'type': type.name,
       'status': status.name,
       'numberOfFloors': numberOfFloors,
-      'tenantUserIds': tenantUserIds,
+      'tenantUserIds': normalizedTenantIds,
       'createdAt': Timestamp.fromDate(createdAt),
       'updatedAt': Timestamp.fromDate(updatedAt),
     };
@@ -91,25 +102,12 @@ class PropertyModel extends Property {
   // PROPERTY CODE
   // ============================================================
 
-  static String _readPropertyCode(
-    Map<String, dynamic> data,
-    String documentId,
-  ) {
+  static String _readPropertyCode(PropertyModelJson data, String documentId) {
     final value = data['propertyCode'];
 
     if (value is String && value.trim().isNotEmpty) {
       return value.trim();
     }
-
-    // ----------------------------------------------------------
-    // Backward compatibility
-    // ----------------------------------------------------------
-    //
-    // Existing properties created before propertyCode was added
-    // may not have a propertyCode.
-    //
-    // New properties will receive the proper propertyCode.
-    // ----------------------------------------------------------
 
     return 'PROP-${_legacyCodeFromDocumentId(documentId)}';
   }
@@ -130,7 +128,7 @@ class PropertyModel extends Property {
   // STRING READERS
   // ============================================================
 
-  static String _readRequiredString(Map<String, dynamic> data, String field) {
+  static String _readRequiredString(PropertyModelJson data, String field) {
     final value = data[field];
 
     if (value is! String || value.trim().isEmpty) {
@@ -140,7 +138,7 @@ class PropertyModel extends Property {
     return value.trim();
   }
 
-  static String? _readOptionalString(Map<String, dynamic> data, String field) {
+  static String? _readOptionalString(PropertyModelJson data, String field) {
     final value = data[field];
 
     if (value == null) {
@@ -152,7 +150,6 @@ class PropertyModel extends Property {
     }
 
     final trimmed = value.trim();
-
     return trimmed.isEmpty ? null : trimmed;
   }
 
@@ -160,19 +157,11 @@ class PropertyModel extends Property {
   // TENANT USER IDS
   // ============================================================
 
-  static List<String> _readTenantUserIds(Map<String, dynamic> data) {
+  static List<String> _readTenantUserIds(PropertyModelJson data) {
     final value = data['tenantUserIds'];
 
-    // ----------------------------------------------------------
-    // Backward compatibility
-    // ----------------------------------------------------------
-    //
-    // Existing properties may not have tenantUserIds yet.
-    // In that case, no tenant access UID is currently stored.
-    // ----------------------------------------------------------
-
     if (value == null) {
-      return const [];
+      return const <String>[];
     }
 
     if (value is! List) {
@@ -183,6 +172,7 @@ class PropertyModel extends Property {
         .whereType<String>()
         .map((userId) => userId.trim())
         .where((userId) => userId.isNotEmpty)
+        .toSet()
         .toList(growable: false);
   }
 
@@ -190,34 +180,48 @@ class PropertyModel extends Property {
   // NUMBER OF FLOORS
   // ============================================================
 
-  static int _readNumberOfFloors(Map<String, dynamic> data) {
+  static int _readNumberOfFloors(PropertyModelJson data) {
     final value = data['numberOfFloors'];
 
-    // Backward compatibility:
-    // old properties may not have this field yet.
     if (value == null) {
       return 1;
     }
 
+    int? floors;
     if (value is num) {
-      final floors = value.toInt();
-
-      if (floors < 1) {
-        throw StateError('Property field "numberOfFloors" must be at least 1.');
-      }
-
-      return floors;
+      floors = value.toInt();
+    } else if (value is String) {
+      floors = int.tryParse(value.trim());
     }
 
-    throw StateError('Property field "numberOfFloors" is invalid.');
+    if (floors == null) {
+      throw StateError('Property field "numberOfFloors" is invalid.');
+    }
+
+    if (floors < 1) {
+      throw StateError('Property field "numberOfFloors" must be at least 1.');
+    }
+
+    return floors;
   }
 
   // ============================================================
   // DATE
   // ============================================================
 
-  static DateTime _readDateTime(Map<String, dynamic> data, String field) {
+  static DateTime _readDateTime(
+    PropertyModelJson data,
+    String field, {
+    DateTime? fallback,
+  }) {
     final value = data[field];
+
+    if (value == null) {
+      if (fallback != null) {
+        return fallback;
+      }
+      throw StateError('Property field "$field" is missing.');
+    }
 
     if (value is Timestamp) {
       return value.toDate();
@@ -227,7 +231,18 @@ class PropertyModel extends Property {
       return value;
     }
 
-    throw StateError('Property field "$field" is missing or invalid.');
+    if (value is int) {
+      return DateTime.fromMillisecondsSinceEpoch(value);
+    }
+
+    if (value is String) {
+      final parsed = DateTime.tryParse(value.trim());
+      if (parsed != null) {
+        return parsed;
+      }
+    }
+
+    throw StateError('Property field "$field" is invalid.');
   }
 
   // ============================================================
@@ -235,8 +250,10 @@ class PropertyModel extends Property {
   // ============================================================
 
   static PropertyType _propertyTypeFromString(String value) {
+    final normalized = value.trim().toLowerCase();
+
     return PropertyType.values.firstWhere(
-      (type) => type.name == value,
+      (type) => type.name.toLowerCase() == normalized,
       orElse: () {
         throw StateError('Unknown property type: $value');
       },
@@ -248,8 +265,10 @@ class PropertyModel extends Property {
   // ============================================================
 
   static PropertyStatus _propertyStatusFromString(String value) {
+    final normalized = value.trim().toLowerCase();
+
     return PropertyStatus.values.firstWhere(
-      (status) => status.name == value,
+      (status) => status.name.toLowerCase() == normalized,
       orElse: () {
         throw StateError('Unknown property status: $value');
       },

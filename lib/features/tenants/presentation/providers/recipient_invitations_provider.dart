@@ -6,6 +6,13 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../domain/entities/tenant_invitation.dart';
 import 'tenant_invitation_provider.dart';
 
+const Set<TenantInvitationStatus> _visibleRecipientStatuses = {
+  TenantInvitationStatus.pending,
+  TenantInvitationStatus.accepted,
+  TenantInvitationStatus.rejected,
+  TenantInvitationStatus.cancelled,
+};
+
 final recipientInvitationsProvider = StreamProvider<List<TenantInvitation>>((
   ref,
 ) {
@@ -36,12 +43,12 @@ final recipientInvitationsProvider = StreamProvider<List<TenantInvitation>>((
             grihoId: profile.publicId,
           )
           .map(
-            (invitations) => invitations.where((invitation) {
-              return invitation.status == TenantInvitationStatus.pending ||
-                  invitation.status == TenantInvitationStatus.accepted ||
-                  invitation.status == TenantInvitationStatus.rejected ||
-                  invitation.status == TenantInvitationStatus.cancelled;
-            }).toList(),
+            (invitations) => List.unmodifiable(
+              invitations.where(
+                (invitation) =>
+                    _visibleRecipientStatuses.contains(invitation.status),
+              ),
+            ),
           );
     },
   );
@@ -53,12 +60,12 @@ final recipientPendingInvitationsProvider =
       return ref
           .watch(recipientInvitationsProvider)
           .whenData(
-            (items) => items
-                .where(
-                  (invitation) =>
-                      invitation.status == TenantInvitationStatus.pending &&
-                      !invitation.isExpired,
-                )
-                .toList(),
+            (items) => List.unmodifiable(
+              items.where(
+                (invitation) =>
+                    invitation.status == TenantInvitationStatus.pending &&
+                    !invitation.isExpired,
+              ),
+            ),
           );
     });

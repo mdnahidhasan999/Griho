@@ -13,10 +13,36 @@ class PropertyListScreen extends ConsumerWidget {
 
   Future<void> _openAddProperty(BuildContext context, WidgetRef ref) async {
     final created = await context.push<Property>(RouteNames.addProperty);
+    if (!context.mounted) {
+      return;
+    }
     // Only invalidate if a new property was actually created.
     if (created != null) {
       ref.invalidate(currentOwnerPropertiesProvider);
     }
+  }
+
+  Future<void> _openPropertyDetails(
+    BuildContext context,
+    WidgetRef ref,
+    String propertyId,
+  ) async {
+    final route = RouteNames.propertyDetails.replaceFirst(
+      ':propertyId',
+      propertyId,
+    );
+    await context.push(route);
+    if (!context.mounted) {
+      return;
+    }
+    ref.invalidate(currentOwnerPropertiesProvider);
+  }
+
+  Future<void> _refreshProperties(WidgetRef ref) async {
+    try {
+      ref.invalidate(currentOwnerPropertiesProvider);
+      await ref.read(currentOwnerPropertiesProvider.future);
+    } catch (_) {}
   }
 
   @override
@@ -80,33 +106,47 @@ class PropertyListScreen extends ConsumerWidget {
         ),
         data: (properties) {
           if (properties.isEmpty) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: GrihoStatusState(
-                  icon: Iconsax.buildings_2,
-                  title: 'No Properties Added Yet',
-                  subtitle:
-                      'Add your first residential or commercial building to manage units, floors, and tenants.',
-                  actionLabel: 'Add Property',
-                  onAction: () => _openAddProperty(context, ref),
+            return RefreshIndicator(
+              onRefresh: () => _refreshProperties(ref),
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: GrihoStatusState(
+                          icon: Iconsax.buildings_2,
+                          title: 'No Properties Added Yet',
+                          subtitle:
+                              'Add your first residential or commercial building to manage units, floors, and tenants.',
+                          actionLabel: 'Add Property',
+                          onAction: () => _openAddProperty(context, ref),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             );
           }
 
           return RefreshIndicator(
-            onRefresh: () async {
-              ref.invalidate(currentOwnerPropertiesProvider);
-              await ref.read(currentOwnerPropertiesProvider.future);
-            },
+            onRefresh: () => _refreshProperties(ref),
             child: ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
               itemCount: properties.length,
               separatorBuilder: (_, _) => const SizedBox(height: 12),
               itemBuilder: (context, index) {
-                return _PropertyCard(property: properties[index]);
+                final property = properties[index];
+                return _PropertyCard(
+                  property: property,
+                  onTap: () => _openPropertyDetails(context, ref, property.id),
+                );
               },
             ),
           );
@@ -118,8 +158,9 @@ class PropertyListScreen extends ConsumerWidget {
 
 class _PropertyCard extends StatelessWidget {
   final Property property;
+  final VoidCallback onTap;
 
-  const _PropertyCard({required this.property});
+  const _PropertyCard({required this.property, required this.onTap});
 
   IconData _propertyTypeIcon(PropertyType type) {
     switch (type) {
@@ -147,19 +188,17 @@ class _PropertyCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isActive = property.status == PropertyStatus.active;
+    final trimmedName = property.name.trim();
     final address = property.address?.trim();
     final statusColor = isActive ? GrihoColors.emerald : GrihoColors.warning;
+    final floorsLabel = property.numberOfFloors == 1
+        ? '1 Floor'
+        : '${property.numberOfFloors} Floors';
 
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () {
-          final route = RouteNames.propertyDetails.replaceFirst(
-            ':propertyId',
-            property.id,
-          );
-          context.push(route);
-        },
+        onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -186,7 +225,9 @@ class _PropertyCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          property.name,
+                          trimmedName.isEmpty
+                              ? 'Unnamed Property'
+                              : trimmedName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleMedium?.copyWith(
@@ -261,10 +302,7 @@ class _PropertyCard extends StatelessWidget {
                         label: _propertyTypeLabel(property.type),
                       ),
                       const SizedBox(width: 8),
-                      _MetaChip(
-                        icon: Iconsax.layer,
-                        label: '${property.numberOfFloors} Floors',
-                      ),
+                      _MetaChip(icon: Iconsax.layer, label: floorsLabel),
                     ],
                   ),
                   Row(

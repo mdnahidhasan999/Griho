@@ -10,10 +10,26 @@ class CleanupDuplicateActiveTenants {
     required String ownerId,
     required String keepTenantId,
   }) {
+    final normalizedUnitId = unitId.trim();
+    final normalizedOwnerId = ownerId.trim();
+    final normalizedKeepTenantId = keepTenantId.trim();
+
+    if (normalizedUnitId.isEmpty) {
+      throw ArgumentError('Unit ID cannot be empty.');
+    }
+
+    if (normalizedOwnerId.isEmpty) {
+      throw ArgumentError('Owner ID cannot be empty.');
+    }
+
+    if (normalizedKeepTenantId.isEmpty) {
+      throw ArgumentError('Keep tenant ID cannot be empty.');
+    }
+
     return _repository.cleanupDuplicateActiveTenants(
-      unitId: unitId,
-      ownerId: ownerId,
-      keepTenantId: keepTenantId,
+      unitId: normalizedUnitId,
+      ownerId: normalizedOwnerId,
+      keepTenantId: normalizedKeepTenantId,
     );
   }
 }

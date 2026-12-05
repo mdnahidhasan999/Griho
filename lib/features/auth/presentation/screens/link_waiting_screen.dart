@@ -17,9 +17,12 @@ class LinkWaitingScreen extends ConsumerStatefulWidget {
 }
 
 class _LinkWaitingScreenState extends ConsumerState<LinkWaitingScreen> {
+  static final RegExp _rawCodePattern = RegExp(r'^[A-Za-z0-9_-]{12,}$');
+
   final TextEditingController _linkController = TextEditingController();
 
   bool _autoVerificationStarted = false;
+  bool _isVerifying = false;
   bool _verificationSucceeded = false;
 
   @override
@@ -38,52 +41,106 @@ class _LinkWaitingScreenState extends ConsumerState<LinkWaitingScreen> {
   }
 
   Future<void> _handleIncomingVerificationLink() async {
-    if (_autoVerificationStarted) return;
+    if (_autoVerificationStarted || !mounted) return;
     _autoVerificationStarted = true;
 
     final Uri incomingUri = Uri.base;
-    final String? mode = incomingUri.queryParameters['mode'];
-    final String? oobCode = incomingUri.queryParameters['oobCode'];
+    final String? oobCode = _extractCodeFromUri(
+      incomingUri,
+      requireVerifyEmailMode: true,
+    );
 
-    if (mode != 'verifyEmail' || oobCode == null || oobCode.trim().isEmpty) {
+    if (oobCode == null || oobCode.isEmpty) {
       return;
     }
 
     _linkController.text = incomingUri.toString();
-    await _verifyEmailCode(oobCode.trim());
+    await _verifyEmailCode(oobCode);
   }
 
-  String? _extractVerificationCode(String input) {
-    final String value = input.trim();
-    if (value.isEmpty) return null;
+  String? _extractCodeFromUri(
+    Uri uri, {
+    required bool requireVerifyEmailMode,
+    int depth = 0,
+  }) {
+    if (depth > 2) return null;
 
-    final Uri? uri = Uri.tryParse(value);
+    final String? mode = uri.queryParameters['mode']?.trim();
+    final String? directCode = uri.queryParameters['oobCode']?.trim();
 
-    if (uri == null) {
-      if (!value.contains('://') && !value.contains('?')) {
-        return value;
+    if (directCode != null && directCode.isNotEmpty) {
+      final bool isValidMode = requireVerifyEmailMode
+          ? mode == 'verifyEmail'
+          : (mode == null || mode.isEmpty || mode == 'verifyEmail');
+      if (isValidMode) {
+        return directCode;
       }
       return null;
     }
 
-    final String? directCode = uri.queryParameters['oobCode'];
-    if (directCode != null && directCode.isNotEmpty) {
-      return directCode;
-    }
-
-    final String? nestedLink = uri.queryParameters['link'];
+    final String? nestedLink = uri.queryParameters['link']?.trim();
     if (nestedLink != null && nestedLink.isNotEmpty) {
       final Uri? nestedUri = Uri.tryParse(nestedLink);
-      final String? nestedCode = nestedUri?.queryParameters['oobCode'];
-      if (nestedCode != null && nestedCode.isNotEmpty) {
-        return nestedCode;
+      if (nestedUri != null) {
+        final String? nestedCode = _extractCodeFromUri(
+          nestedUri,
+          requireVerifyEmailMode: requireVerifyEmailMode,
+          depth: depth + 1,
+        );
+        if (nestedCode != null && nestedCode.isNotEmpty) {
+          return nestedCode;
+        }
+      }
+    }
+
+    final String fragment = uri.fragment.trim();
+    if (fragment.isNotEmpty && fragment.contains('oobCode=')) {
+      final int queryIndex = fragment.indexOf('?');
+      final String queryPart = queryIndex != -1
+          ? fragment.substring(queryIndex + 1)
+          : fragment;
+      final Uri? fragmentUri = Uri.tryParse('https://placeholder/?$queryPart');
+      if (fragmentUri != null) {
+        return _extractCodeFromUri(
+          fragmentUri,
+          requireVerifyEmailMode: requireVerifyEmailMode,
+          depth: depth + 1,
+        );
       }
     }
 
     return null;
   }
 
+  String? _extractVerificationCode(String input) {
+    final String cleaned = input.replaceAll(RegExp(r'[\r\n]+'), '').trim();
+    if (cleaned.isEmpty) return null;
+
+    final Uri? uri = Uri.tryParse(cleaned);
+    if (uri != null) {
+      final String? extracted = _extractCodeFromUri(
+        uri,
+        requireVerifyEmailMode: false,
+      );
+      if (extracted != null && extracted.isNotEmpty) {
+        return extracted;
+      }
+    }
+
+    if (_rawCodePattern.hasMatch(cleaned)) {
+      return cleaned;
+    }
+
+    return null;
+  }
+
   Future<void> _verifyPastedLink() async {
+    if (_isVerifying ||
+        _verificationSucceeded ||
+        ref.read(authControllerProvider).isLoading) {
+      return;
+    }
+
     FocusScope.of(context).unfocus();
     final String input = _linkController.text.trim();
 
@@ -109,39 +166,62 @@ class _LinkWaitingScreenState extends ConsumerState<LinkWaitingScreen> {
   }
 
   Future<void> _verifyEmailCode(String code) async {
-    if (!mounted) return;
+    if (!mounted || _isVerifying || _verificationSucceeded) return;
 
-    final bool success = await ref
-        .read(authControllerProvider.notifier)
-        .handleEmailVerificationCode(code);
+    setState(() => _isVerifying = true);
 
-    if (!mounted) return;
+    try {
+      final bool success = await ref
+          .read(authControllerProvider.notifier)
+          .handleEmailVerificationCode(code);
 
-    if (!success) {
-      final String errorMessage =
-          ref.read(authControllerProvider).errorMessage ??
-          'Email verification failed. The link may have expired.';
-      GrihoFeedback.showError(context, errorMessage);
-      return;
+      if (!mounted) return;
+
+      if (!success) {
+        final String? rawMessage = ref
+            .read(authControllerProvider)
+            .errorMessage
+            ?.trim();
+        final String errorMessage = rawMessage != null && rawMessage.isNotEmpty
+            ? rawMessage
+            : 'Email verification failed. The link may have expired.';
+        GrihoFeedback.showError(context, errorMessage);
+        return;
+      }
+
+      setState(() => _verificationSucceeded = true);
+
+      GrihoFeedback.showSuccess(
+        context,
+        'Email verified successfully. You can now sign in.',
+      );
+
+      await Future<void>.delayed(const Duration(seconds: 2));
+
+      if (!mounted) return;
+      context.go(RouteNames.login);
+    } catch (error) {
+      if (!mounted) return;
+      final String message = error.toString();
+      GrihoFeedback.showError(
+        context,
+        message.startsWith('Exception: ') ? message.substring(11) : message,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isVerifying = false);
+      }
     }
-
-    setState(() => _verificationSucceeded = true);
-
-    GrihoFeedback.showSuccess(
-      context,
-      'Email verified successfully. You can now sign in.',
-    );
-
-    await Future<void>.delayed(const Duration(seconds: 2));
-
-    if (!mounted) return;
-    context.go(RouteNames.login);
   }
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final authState = ref.watch(authControllerProvider);
+    final bool isLoading = ref.watch(
+      authControllerProvider.select((state) => state.isLoading),
+    );
+    final bool isBusy = _isVerifying || isLoading;
+    final String displayEmail = widget.email.trim();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Email Verification')),
@@ -179,10 +259,10 @@ class _LinkWaitingScreenState extends ConsumerState<LinkWaitingScreen> {
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
-                  if (widget.email.trim().isNotEmpty) ...[
+                  if (displayEmail.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     Text(
-                      widget.email.trim(),
+                      displayEmail,
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -214,21 +294,23 @@ class _LinkWaitingScreenState extends ConsumerState<LinkWaitingScreen> {
                       label: 'Verification Link',
                       hint: 'Paste the complete email verification link',
                       prefixIcon: Iconsax.link,
-                      enabled: !authState.isLoading,
+                      enabled: !isBusy,
                       minLines: 2,
                       maxLines: 4,
                       keyboardType: TextInputType.url,
+                      textInputAction: TextInputAction.done,
+                      onFieldSubmitted: (_) => _verifyPastedLink(),
                     ),
                     const SizedBox(height: 20),
                     GrihoPrimaryButton(
                       label: 'Verify Email',
                       icon: Iconsax.verify,
-                      isLoading: authState.isLoading,
+                      isLoading: isBusy,
                       onPressed: _verifyPastedLink,
                     ),
                     const SizedBox(height: 14),
                     TextButton(
-                      onPressed: authState.isLoading
+                      onPressed: isBusy
                           ? null
                           : () => context.go(RouteNames.login),
                       child: const Text('Back to Sign In'),

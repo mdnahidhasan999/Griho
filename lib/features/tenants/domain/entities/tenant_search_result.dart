@@ -37,8 +37,8 @@ class TenantSearchResult {
     String? publicId,
     String? name,
     String? phone,
-    String? email,
-    String? tenantId,
+    Object? email = _unset,
+    Object? tenantId = _unset,
     bool? isExistingTenant,
   }) {
     return TenantSearchResult(
@@ -46,9 +46,15 @@ class TenantSearchResult {
       publicId: publicId ?? this.publicId,
       name: name ?? this.name,
       phone: phone ?? this.phone,
-      email: email ?? this.email,
-      tenantId: tenantId ?? this.tenantId,
+      email: identical(email, _unset)
+          ? this.email
+          : (email is String ? email : null),
+      tenantId: identical(tenantId, _unset)
+          ? this.tenantId
+          : (tenantId is String ? tenantId : null),
       isExistingTenant: isExistingTenant ?? this.isExistingTenant,
     );
   }
+
+  static const Object _unset = Object();
 }

@@ -17,6 +17,14 @@ class TenantRepositoryImpl implements TenantRepository {
     required this._currentUserService,
   });
 
+  String _resolveRequiredUid() {
+    final uid = _currentUserService.requiredUid.trim();
+    if (uid.isEmpty) {
+      throw StateError('Authenticated user ID cannot be empty.');
+    }
+    return uid;
+  }
+
   // ==========================================================================
   // GET TENANT BY ID
   // ==========================================================================
@@ -49,7 +57,7 @@ class TenantRepositoryImpl implements TenantRepository {
 
   @override
   Future<List<Tenant>> getTenantsByPropertyId(String propertyId) {
-    final ownerId = _currentUserService.requiredUid;
+    final ownerId = _resolveRequiredUid();
 
     return _dataSource.getTenantsByPropertyId(
       propertyId: propertyId,
@@ -64,7 +72,7 @@ class TenantRepositoryImpl implements TenantRepository {
 
   @override
   Future<Tenant?> getTenantByUnitId(String unitId) {
-    final ownerId = _currentUserService.requiredUid;
+    final ownerId = _resolveRequiredUid();
 
     return _dataSource.getTenantByUnitId(unitId: unitId, ownerId: ownerId);
   }
@@ -76,7 +84,7 @@ class TenantRepositoryImpl implements TenantRepository {
 
   @override
   Future<List<Tenant>> getActiveTenantsByUnitId(String unitId) {
-    final ownerId = _currentUserService.requiredUid;
+    final ownerId = _resolveRequiredUid();
 
     return _dataSource.getActiveTenantsByUnitId(
       unitId: unitId,
@@ -92,7 +100,7 @@ class TenantRepositoryImpl implements TenantRepository {
   Future<TenantSearchResult?> searchRegisteredTenantByPublicId(
     String publicId,
   ) {
-    final ownerId = _currentUserService.requiredUid;
+    final ownerId = _resolveRequiredUid();
 
     return _dataSource.searchRegisteredTenantByPublicId(
       publicId: publicId,
@@ -106,7 +114,7 @@ class TenantRepositoryImpl implements TenantRepository {
 
   @override
   Future<TenantSearchResult?> searchRegisteredTenantByPhone(String phone) {
-    final ownerId = _currentUserService.requiredUid;
+    final ownerId = _resolveRequiredUid();
 
     return _dataSource.searchRegisteredTenantByPhone(
       phone: phone,
@@ -123,7 +131,7 @@ class TenantRepositoryImpl implements TenantRepository {
     required String phone,
     required String ownerId,
   }) {
-    return _dataSource.findTenantByPhone(phone: phone, ownerId: ownerId);
+    return _dataSource.findTenantByPhone(phone: phone, ownerId: ownerId.trim());
   }
 
   // ==========================================================================
@@ -132,7 +140,7 @@ class TenantRepositoryImpl implements TenantRepository {
 
   @override
   Future<Tenant> createTenant(CreateTenantRequest request) async {
-    final ownerId = _currentUserService.requiredUid;
+    final ownerId = _resolveRequiredUid();
 
     final name = request.name.trim();
     final phone = request.phone.trim();
@@ -145,22 +153,30 @@ class TenantRepositoryImpl implements TenantRepository {
       throw ArgumentError('Tenant phone number cannot be empty.');
     }
 
-    final documentId = DateTime.now().microsecondsSinceEpoch.toString();
+    final propertyId = request.propertyId.trim();
+    final unitId = request.unitId.trim();
 
+    if (propertyId.isEmpty) {
+      throw ArgumentError('Property ID cannot be empty.');
+    }
+
+    if (unitId.isEmpty) {
+      throw ArgumentError('Unit ID cannot be empty.');
+    }
+
+    final documentId = DateTime.now().microsecondsSinceEpoch.toString();
     final now = DateTime.now();
 
     final userId = request.userId?.trim();
-
-    final email = request.email?.trim();
-
+    final email = request.email?.trim().toLowerCase();
     final nidNumber = request.nidNumber?.trim();
 
     final tenant = TenantModel(
       id: documentId,
       ownerId: ownerId,
       userId: userId == null || userId.isEmpty ? null : userId,
-      propertyId: request.propertyId.trim(),
-      unitId: request.unitId.trim(),
+      propertyId: propertyId,
+      unitId: unitId,
       name: name,
       phone: phone,
       email: email == null || email.isEmpty ? null : email,
@@ -174,14 +190,6 @@ class TenantRepositoryImpl implements TenantRepository {
       updatedAt: now,
     );
 
-    if (tenant.propertyId.isEmpty) {
-      throw ArgumentError('Property ID cannot be empty.');
-    }
-
-    if (tenant.unitId.isEmpty) {
-      throw ArgumentError('Unit ID cannot be empty.');
-    }
-
     return _dataSource.createTenant(tenant: tenant);
   }
 
@@ -191,9 +199,9 @@ class TenantRepositoryImpl implements TenantRepository {
 
   @override
   Future<Tenant> updateTenant(Tenant tenant) async {
-    final ownerId = _currentUserService.requiredUid;
+    final ownerId = _resolveRequiredUid();
 
-    if (tenant.ownerId != ownerId) {
+    if (tenant.ownerId.trim() != ownerId) {
       throw StateError('You are not authorized to update this tenant.');
     }
 
@@ -211,9 +219,10 @@ class TenantRepositoryImpl implements TenantRepository {
     required String tenantId,
     required String userId,
   }) {
-    final currentUserId = _currentUserService.requiredUid;
+    final currentUserId = _resolveRequiredUid();
+    final normalizedTargetUserId = userId.trim();
 
-    if (currentUserId != userId.trim()) {
+    if (currentUserId != normalizedTargetUserId) {
       throw StateError('You can only link your own account.');
     }
 
@@ -233,15 +242,15 @@ class TenantRepositoryImpl implements TenantRepository {
     required String ownerId,
     required String keepTenantId,
   }) {
-    final currentUserId = _currentUserService.requiredUid;
+    final currentUserId = _resolveRequiredUid();
 
-    if (currentUserId != ownerId) {
+    if (currentUserId != ownerId.trim()) {
       throw StateError('You are not authorized to clean up these tenants.');
     }
 
     return _dataSource.cleanupDuplicateActiveTenants(
       unitId: unitId,
-      ownerId: ownerId,
+      ownerId: ownerId.trim(),
       keepTenantId: keepTenantId,
     );
   }
@@ -252,7 +261,7 @@ class TenantRepositoryImpl implements TenantRepository {
 
   @override
   Future<Tenant> endTenancy(String tenantId) async {
-    final ownerId = _currentUserService.requiredUid;
+    final ownerId = _resolveRequiredUid();
 
     return _dataSource.endTenancy(tenantId: tenantId, ownerId: ownerId);
   }
@@ -268,7 +277,11 @@ class TenantRepositoryImpl implements TenantRepository {
     required String unitId,
     required double amount,
   }) async {
-    final ownerId = _currentUserService.requiredUid;
+    final ownerId = _resolveRequiredUid();
+
+    if (!amount.isFinite || amount <= 0) {
+      throw ArgumentError('Rent amount must be greater than zero.');
+    }
 
     return _dataSource.startNewTenancy(
       tenantId: tenantId,
@@ -291,9 +304,9 @@ class TenantRepositoryImpl implements TenantRepository {
       return;
     }
 
-    final currentUserId = _currentUserService.requiredUid;
+    final currentUserId = _resolveRequiredUid();
 
-    if (tenant.ownerId != currentUserId) {
+    if (tenant.ownerId.trim() != currentUserId) {
       throw StateError('You are not authorized to delete this tenant.');
     }
 

@@ -12,6 +12,14 @@ class TenantInvitationRepositoryImpl implements TenantInvitationRepository {
     required this._currentUserService,
   });
 
+  String _resolveOwnerId() {
+    final uid = _currentUserService.requiredUid.trim();
+    if (uid.isEmpty) {
+      throw StateError('Authenticated user ID cannot be empty.');
+    }
+    return uid;
+  }
+
   // ================================================================
   // CREATE INVITATION
   // ================================================================
@@ -28,7 +36,7 @@ class TenantInvitationRepositoryImpl implements TenantInvitationRepository {
     required double rentAmount,
   }) {
     return _dataSource.createInvitation(
-      ownerId: _currentUserService.requiredUid,
+      ownerId: _resolveOwnerId(),
       tenantId: tenantId,
       propertyId: propertyId,
       unitId: unitId,

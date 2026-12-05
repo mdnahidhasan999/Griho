@@ -23,7 +23,7 @@ class ChangeUnitRent {
       throw ArgumentError('Owner ID cannot be empty.');
     }
 
-    if (amount <= 0) {
+    if (!amount.isFinite || amount <= 0) {
       throw ArgumentError('Rent amount must be greater than zero.');
     }
 

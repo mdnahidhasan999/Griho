@@ -29,21 +29,24 @@ class BillingRuleDataSource {
   Future<bool> _canManagePropertyRules({
     required String propertyOwnerId,
     required String propertyId,
-    required String passedActorOrOwnerId,
   }) async {
     final currentUid = _auth.currentUser?.uid.trim() ?? '';
-    if (currentUid.isNotEmpty) {
-      if (currentUid == propertyOwnerId) {
-        return true;
-      }
-      final accessDoc = await _managerAccess
-          .doc('${currentUid}_$propertyId')
-          .get();
-      if (accessDoc.exists && accessDoc.data()?['status'] == 'active') {
-        return true;
-      }
+    if (currentUid.isEmpty) {
+      return false;
     }
-    return passedActorOrOwnerId == propertyOwnerId;
+
+    if (currentUid == propertyOwnerId) {
+      return true;
+    }
+
+    final accessDoc = await _managerAccess
+        .doc('${currentUid}_$propertyId')
+        .get();
+    final status = (accessDoc.data()?['status'] as String?)
+        ?.trim()
+        .toLowerCase();
+
+    return accessDoc.exists && status == 'active';
   }
 
   // ===========================================================================
@@ -60,6 +63,14 @@ class BillingRuleDataSource {
     _validateRequiredId(ownerId, 'Owner ID');
     _validateRequiredId(propertyId, 'Property ID');
     _validateRequiredId(scopeId, 'Billing scope ID');
+
+    final allowed = await _canManagePropertyRules(
+      propertyOwnerId: ownerId,
+      propertyId: propertyId,
+    );
+    if (!allowed) {
+      throw StateError('You are not allowed to create this billing rule.');
+    }
 
     _validateAmount(valueType: request.valueType, amount: request.amount);
     _validateTitle(chargeType: request.chargeType, title: request.title);
@@ -134,7 +145,6 @@ class BillingRuleDataSource {
 
     await _firestore.runTransaction((transaction) async {
       DocumentSnapshot<JsonMap>? previousSnapshot;
-      DocumentSnapshot<JsonMap>? nextSnapshot;
 
       if (previousFixedRule != null &&
           _shouldClosePreviousRule(previousFixedRule, effectiveFrom)) {
@@ -158,7 +168,9 @@ class BillingRuleDataSource {
       }
 
       if (nextFixedRule != null) {
-        nextSnapshot = await transaction.get(_collection.doc(nextFixedRule.id));
+        final nextSnapshot = await transaction.get(
+          _collection.doc(nextFixedRule.id),
+        );
 
         if (!nextSnapshot.exists) {
           throw StateError('The future billing rule no longer exists.');
@@ -166,9 +178,9 @@ class BillingRuleDataSource {
 
         final currentNextRule = BillingRuleModel.fromFirestore(nextSnapshot);
 
-        if (!currentNextRule.effectiveFrom.isAtSameMomentAs(
-          nextFixedRule.effectiveFrom,
-        )) {
+        if (!_ruleEffectiveFrom(
+          currentNextRule,
+        ).isAtSameMomentAs(_ruleEffectiveFrom(nextFixedRule))) {
           throw StateError(
             'The future billing rule changed while the operation was being processed.',
           );
@@ -224,7 +236,13 @@ class BillingRuleDataSource {
         .get();
 
     final rules = snapshot.docs.map(BillingRuleModel.fromFirestore).toList();
-    rules.sort((a, b) => b.effectiveFrom.compareTo(a.effectiveFrom));
+    rules.sort((a, b) {
+      final effectiveCompare = b.effectiveFrom.compareTo(a.effectiveFrom);
+      if (effectiveCompare != 0) return effectiveCompare;
+      final updatedCompare = b.updatedAt.compareTo(a.updatedAt);
+      if (updatedCompare != 0) return updatedCompare;
+      return a.id.compareTo(b.id);
+    });
     return rules;
   }
 
@@ -241,12 +259,14 @@ class BillingRuleDataSource {
     );
 
     return rules.where((rule) {
-      if (periodStart.isBefore(rule.effectiveFrom)) {
+      final ruleStart = _ruleEffectiveFrom(rule);
+      final ruleEnd = _ruleEffectiveTo(rule);
+
+      if (periodStart.isBefore(ruleStart)) {
         return false;
       }
 
-      if (rule.effectiveTo != null &&
-          !periodStart.isBefore(rule.effectiveTo!)) {
+      if (ruleEnd != null && !periodStart.isBefore(ruleEnd)) {
         return false;
       }
 
@@ -256,7 +276,7 @@ class BillingRuleDataSource {
 
       if (!rule.isActive &&
           rule.valueType == BillingValueType.fixed &&
-          rule.effectiveTo == null) {
+          ruleEnd == null) {
         return false;
       }
 
@@ -290,7 +310,6 @@ class BillingRuleDataSource {
     final allowed = await _canManagePropertyRules(
       propertyOwnerId: trueOwnerId,
       propertyId: existingRule.propertyId,
-      passedActorOrOwnerId: passedOwnerId,
     );
 
     if (!allowed) {
@@ -314,6 +333,7 @@ class BillingRuleDataSource {
     _validateAmount(valueType: request.valueType, amount: request.amount);
     _validateTitle(chargeType: request.chargeType, title: request.title);
 
+    final existingStart = _ruleEffectiveFrom(existingRule);
     final effectiveFrom = _normalizeMonthStart(request.effectiveFrom);
 
     final effectiveTo = request.valueType == BillingValueType.variable
@@ -328,7 +348,7 @@ class BillingRuleDataSource {
     );
 
     // SAME VERSION UPDATE
-    if (existingRule.effectiveFrom.isAtSameMomentAs(effectiveFrom)) {
+    if (existingStart.isAtSameMomentAs(effectiveFrom)) {
       final relatedRulesSnapshot = await _getRelatedRules(
         ownerId: trueOwnerId,
         propertyId: existingRule.propertyId,
@@ -367,12 +387,29 @@ class BillingRuleDataSource {
         updatedAt: now,
       );
 
-      await existingDocument.update(updatedRule.toFirestore());
+      await _firestore.runTransaction((transaction) async {
+        final currentSnapshot = await transaction.get(existingDocument);
+        if (!currentSnapshot.exists) {
+          throw StateError('Billing rule no longer exists.');
+        }
+
+        final currentRule = BillingRuleModel.fromFirestore(currentSnapshot);
+        if (currentRule.chargeType != existingRule.chargeType ||
+            currentRule.valueType != existingRule.valueType ||
+            !_ruleEffectiveFrom(currentRule).isAtSameMomentAs(existingStart)) {
+          throw StateError(
+            'The billing rule changed while the operation was being processed. Reload it and try again.',
+          );
+        }
+
+        transaction.update(existingDocument, updatedRule.toFirestore());
+      });
+
       return updatedRule;
     }
 
     // NEW VERSION UPDATE
-    if (effectiveFrom.isBefore(existingRule.effectiveFrom)) {
+    if (effectiveFrom.isBefore(existingStart)) {
       throw ArgumentError(
         'New effective date cannot be before the existing billing rule effective date.',
       );
@@ -446,18 +483,18 @@ class BillingRuleDataSource {
         currentExistingSnapshot,
       );
 
+      final currentExistingStart = _ruleEffectiveFrom(currentExistingRule);
+      final currentExistingEnd = _ruleEffectiveTo(currentExistingRule);
+
       if (currentExistingRule.chargeType != existingRule.chargeType ||
           currentExistingRule.valueType != existingRule.valueType ||
-          !currentExistingRule.effectiveFrom.isAtSameMomentAs(
-            existingRule.effectiveFrom,
-          )) {
+          !currentExistingStart.isAtSameMomentAs(existingStart)) {
         throw StateError(
           'The billing rule changed while the operation was being processed. Reload it and try again.',
         );
       }
 
       DocumentSnapshot<JsonMap>? previousSnapshot;
-      DocumentSnapshot<JsonMap>? nextSnapshot;
 
       if (previousFixedRule != null &&
           _shouldClosePreviousRule(previousFixedRule, effectiveFrom)) {
@@ -481,7 +518,9 @@ class BillingRuleDataSource {
       }
 
       if (nextFixedRule != null) {
-        nextSnapshot = await transaction.get(_collection.doc(nextFixedRule.id));
+        final nextSnapshot = await transaction.get(
+          _collection.doc(nextFixedRule.id),
+        );
 
         if (!nextSnapshot.exists) {
           throw StateError('The future billing rule no longer exists.');
@@ -489,9 +528,9 @@ class BillingRuleDataSource {
 
         final currentNextRule = BillingRuleModel.fromFirestore(nextSnapshot);
 
-        if (!currentNextRule.effectiveFrom.isAtSameMomentAs(
-          nextFixedRule.effectiveFrom,
-        )) {
+        if (!_ruleEffectiveFrom(
+          currentNextRule,
+        ).isAtSameMomentAs(_ruleEffectiveFrom(nextFixedRule))) {
           throw StateError(
             'The future billing rule changed while the operation was being processed.',
           );
@@ -507,9 +546,9 @@ class BillingRuleDataSource {
       }
 
       if (currentExistingRule.valueType == BillingValueType.fixed &&
-          currentExistingRule.effectiveFrom.isBefore(effectiveFrom) &&
-          (currentExistingRule.effectiveTo == null ||
-              effectiveFrom.isBefore(currentExistingRule.effectiveTo!))) {
+          currentExistingStart.isBefore(effectiveFrom) &&
+          (currentExistingEnd == null ||
+              effectiveFrom.isBefore(currentExistingEnd))) {
         transaction.update(existingDocument, {
           'effectiveTo': Timestamp.fromDate(effectiveFrom),
           'isActive': false,
@@ -548,7 +587,6 @@ class BillingRuleDataSource {
     final allowed = await _canManagePropertyRules(
       propertyOwnerId: existingRule.ownerId,
       propertyId: existingRule.propertyId,
-      passedActorOrOwnerId: passedOwnerId,
     );
 
     if (!allowed) {
@@ -601,12 +639,13 @@ class BillingRuleDataSource {
       if (valueType != null && rule.valueType != valueType) {
         continue;
       }
-      if (!rule.effectiveFrom.isBefore(effectiveFrom)) {
+
+      final ruleStart = _ruleEffectiveFrom(rule);
+      if (!ruleStart.isBefore(effectiveFrom)) {
         continue;
       }
 
-      if (previous == null ||
-          rule.effectiveFrom.isAfter(previous.effectiveFrom)) {
+      if (previous == null || ruleStart.isAfter(_ruleEffectiveFrom(previous))) {
         previous = rule;
       }
     }
@@ -629,11 +668,13 @@ class BillingRuleDataSource {
       if (valueType != null && rule.valueType != valueType) {
         continue;
       }
-      if (!rule.effectiveFrom.isAfter(effectiveFrom)) {
+
+      final ruleStart = _ruleEffectiveFrom(rule);
+      if (!ruleStart.isAfter(effectiveFrom)) {
         continue;
       }
 
-      if (next == null || rule.effectiveFrom.isBefore(next.effectiveFrom)) {
+      if (next == null || ruleStart.isBefore(_ruleEffectiveFrom(next))) {
         next = rule;
       }
     }
@@ -648,10 +689,11 @@ class BillingRuleDataSource {
     if (previousRule.valueType != BillingValueType.fixed) {
       return false;
     }
-    if (previousRule.effectiveTo == null) {
+    final previousEnd = _ruleEffectiveTo(previousRule);
+    if (previousEnd == null) {
       return true;
     }
-    return newEffectiveFrom.isBefore(previousRule.effectiveTo!);
+    return newEffectiveFrom.isBefore(previousEnd);
   }
 
   void _validateNewRuleVersion({
@@ -666,7 +708,9 @@ class BillingRuleDataSource {
         continue;
       }
 
-      final sameStart = rule.effectiveFrom.isAtSameMomentAs(effectiveFrom);
+      final sameStart = _ruleEffectiveFrom(
+        rule,
+      ).isAtSameMomentAs(effectiveFrom);
 
       if (sameStart && rule.valueType == valueType) {
         if (valueType == BillingValueType.variable) {
@@ -693,8 +737,8 @@ class BillingRuleDataSource {
         if (_periodsOverlap(
           firstStart: effectiveFrom,
           firstEnd: effectiveTo,
-          secondStart: rule.effectiveFrom,
-          secondEnd: rule.effectiveTo,
+          secondStart: _ruleEffectiveFrom(rule),
+          secondEnd: _ruleEffectiveTo(rule),
         )) {
           throw StateError(
             'The variable billing rule overlaps another variable billing rule.',
@@ -733,7 +777,7 @@ class BillingRuleDataSource {
         );
       }
 
-      if (effectiveTo.isAfter(nextFixedRule.effectiveFrom)) {
+      if (effectiveTo.isAfter(_ruleEffectiveFrom(nextFixedRule))) {
         throw StateError(
           'The new fixed billing rule overlaps a future fixed billing rule version.',
         );
@@ -748,8 +792,8 @@ class BillingRuleDataSource {
       if (_periodsOverlap(
         firstStart: effectiveFrom,
         firstEnd: effectiveTo,
-        secondStart: rule.effectiveFrom,
-        secondEnd: rule.effectiveTo,
+        secondStart: _ruleEffectiveFrom(rule),
+        secondEnd: _ruleEffectiveTo(rule),
       )) {
         throw StateError(
           'The new fixed billing rule overlaps an existing fixed billing rule version.',
@@ -764,15 +808,17 @@ class BillingRuleDataSource {
     DateTime newEffectiveFrom,
   ) {
     if (current.id != expected.id ||
-        !current.effectiveFrom.isAtSameMomentAs(expected.effectiveFrom)) {
+        !_ruleEffectiveFrom(
+          current,
+        ).isAtSameMomentAs(_ruleEffectiveFrom(expected))) {
       throw StateError(
         'Billing rule changed while the operation was being processed. Reload and try again.',
       );
     }
 
+    final currentEnd = _ruleEffectiveTo(current);
     if (current.valueType != BillingValueType.fixed ||
-        (current.effectiveTo != null &&
-            !newEffectiveFrom.isBefore(current.effectiveTo!))) {
+        (currentEnd != null && !newEffectiveFrom.isBefore(currentEnd))) {
       throw StateError('Billing rule versions would overlap.');
     }
   }
@@ -792,8 +838,8 @@ class BillingRuleDataSource {
       if (_periodsOverlap(
         firstStart: effectiveFrom,
         firstEnd: effectiveTo,
-        secondStart: rule.effectiveFrom,
-        secondEnd: rule.effectiveTo,
+        secondStart: _ruleEffectiveFrom(rule),
+        secondEnd: _ruleEffectiveTo(rule),
       )) {
         if (existingRule.valueType == BillingValueType.variable) {
           throw StateError(
@@ -863,6 +909,12 @@ class BillingRuleDataSource {
       );
     }
   }
+
+  DateTime _ruleEffectiveFrom(BillingRuleModel rule) =>
+      _normalizeMonthStart(rule.effectiveFrom);
+
+  DateTime? _ruleEffectiveTo(BillingRuleModel rule) =>
+      rule.effectiveTo == null ? null : _normalizeMonthStart(rule.effectiveTo!);
 
   DateTime _normalizeMonthStart(DateTime date) =>
       DateTime(date.year, date.month, 1);

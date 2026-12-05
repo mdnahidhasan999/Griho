@@ -22,13 +22,21 @@ class AuditLoggerService {
     _propertyNameCache.clear();
   }
 
+  static String _fallbackActorName(String role) => switch (role) {
+    'owner' => 'Property Owner',
+    'manager' => 'Manager',
+    'caretaker' => 'Caretaker',
+    'electrician' => 'Electrician',
+    _ => 'User',
+  };
+
   /// যেকোনো গুরুত্বপূর্ণ অপারেশনের অডিট লগ রেকর্ড করার মেথড
   static Future<void> log({
     required String ownerId,
     required String propertyId,
     String? propertyName,
     required String
-    category, // 'rent', 'billing', 'payment', 'tenant', 'manager'
+    category, // 'rent', 'billing', 'payment', 'tenant', 'manager', 'maintenance'
     required String actionTitle,
     required String details,
     Map<String, dynamic>? metadata,
@@ -36,68 +44,94 @@ class AuditLoggerService {
   }) async {
     try {
       final currentUser = FirebaseAuth.instance.currentUser;
-      if (currentUser == null) {
+      final normalizedOwnerId = ownerId.trim();
+      final normalizedPropId = propertyId.trim();
+
+      if (currentUser == null ||
+          normalizedOwnerId.isEmpty ||
+          normalizedPropId.isEmpty) {
         return;
       }
 
       final actorUid = currentUser.uid;
-      final isOwner = actorUid == ownerId;
-      final resolvedRole = actorRole ?? (isOwner ? 'owner' : 'manager');
-      final normalizedPropId = propertyId.trim();
+      final isOwner = actorUid == normalizedOwnerId;
+      final rawRole = actorRole?.trim().toLowerCase() ?? '';
+      final resolvedRole = rawRole.isNotEmpty
+          ? rawRole
+          : (isOwner ? 'owner' : 'manager');
 
-      String actorName = isOwner ? 'Property Owner' : 'Manager';
-      String actorGrihoId = '';
-      String resolvedPropertyName = (propertyName ?? '').trim();
+      final fallbackName = _fallbackActorName(resolvedRole);
+      var resolvedPropertyName = (propertyName ?? '').trim();
 
-      if (resolvedPropertyName.isNotEmpty && normalizedPropId.isNotEmpty) {
+      if (resolvedPropertyName.isNotEmpty) {
         _propertyNameCache[normalizedPropId] = resolvedPropertyName;
-      } else if (resolvedPropertyName.isEmpty &&
-          _propertyNameCache.containsKey(normalizedPropId)) {
+      } else if (_propertyNameCache.containsKey(normalizedPropId)) {
         resolvedPropertyName = _propertyNameCache[normalizedPropId]!;
       }
 
       final needsActorFetch = _cachedActorUid != actorUid;
+      // Only owner/manager have read permission on /properties/{propertyId}.
+      final canReadProperty =
+          resolvedRole == 'owner' || resolvedRole == 'manager';
       final needsPropertyFetch =
-          resolvedPropertyName.isEmpty && normalizedPropId.isNotEmpty;
+          resolvedPropertyName.isEmpty && canReadProperty;
 
       if (needsActorFetch || needsPropertyFetch) {
-        final futures = <Future<_DocSnap>>[
-          if (needsActorFetch)
-            _firestore.collection('users').doc(actorUid).get(),
-          if (needsPropertyFetch)
-            _firestore.collection('properties').doc(normalizedPropId).get(),
-        ];
+        final Future<_DocSnap?> actorFuture = needsActorFetch
+            ? _firestore
+                  .collection('users')
+                  .doc(actorUid)
+                  .get()
+                  .then<_DocSnap?>((doc) => doc)
+                  .catchError((_) => null)
+            : Future<_DocSnap?>.value(null);
 
-        final results = await Future.wait(futures);
-        var idx = 0;
+        final Future<_DocSnap?> propertyFuture = needsPropertyFetch
+            ? _firestore
+                  .collection('properties')
+                  .doc(normalizedPropId)
+                  .get()
+                  .then<_DocSnap?>((doc) => doc)
+                  .catchError((_) => null)
+            : Future<_DocSnap?>.value(null);
 
-        if (needsActorFetch) {
-          final userDoc = results[idx++];
+        final results = await Future.wait<_DocSnap?>([
+          actorFuture,
+          propertyFuture,
+        ]);
+
+        final userDoc = results[0];
+        if (needsActorFetch && userDoc != null && userDoc.exists) {
           final data = userDoc.data() ?? const <String, dynamic>{};
+          final fetchedName = (data['name'] ?? '').toString().trim();
           _cachedActorUid = actorUid;
-          _cachedActorName = (data['name'] ?? actorName).toString();
-          _cachedActorGrihoId = (data['publicId'] ?? '').toString();
+          _cachedActorName = fetchedName.isNotEmpty
+              ? fetchedName
+              : fallbackName;
+          _cachedActorGrihoId = (data['publicId'] ?? '').toString().trim();
         }
 
-        if (needsPropertyFetch) {
-          final propDoc = results[idx];
-          if (propDoc.exists) {
-            final fetchedName = (propDoc.data()?['name'] ?? 'Building')
-                .toString()
-                .trim();
-            if (fetchedName.isNotEmpty) {
-              resolvedPropertyName = fetchedName;
-              _propertyNameCache[normalizedPropId] = fetchedName;
-            }
+        final propDoc = results[1];
+        if (needsPropertyFetch && propDoc != null && propDoc.exists) {
+          final fetchedName = (propDoc.data()?['name'] ?? '').toString().trim();
+          if (fetchedName.isNotEmpty) {
+            resolvedPropertyName = fetchedName;
+            _propertyNameCache[normalizedPropId] = fetchedName;
           }
         }
       }
 
-      actorName = _cachedActorName ?? actorName;
-      actorGrihoId = _cachedActorGrihoId ?? actorGrihoId;
+      final actorName =
+          (_cachedActorUid == actorUid &&
+              (_cachedActorName?.isNotEmpty ?? false))
+          ? _cachedActorName!
+          : fallbackName;
+      final actorGrihoId = _cachedActorUid == actorUid
+          ? (_cachedActorGrihoId ?? '')
+          : '';
 
       await _firestore.collection('activityLogs').add({
-        'ownerId': ownerId,
+        'ownerId': normalizedOwnerId,
         'propertyId': normalizedPropId,
         'propertyName': resolvedPropertyName.isEmpty
             ? 'Assigned Building'
@@ -106,14 +140,14 @@ class AuditLoggerService {
         'actorName': actorName,
         'actorGrihoId': actorGrihoId,
         'actorRole': resolvedRole,
-        'category': category,
-        'actionTitle': actionTitle,
-        'details': details,
+        'category': category.trim().toLowerCase(),
+        'actionTitle': actionTitle.trim(),
+        'details': details.trim(),
         'metadata': metadata ?? const <String, dynamic>{},
         'createdAt': FieldValue.serverTimestamp(),
       });
     } catch (_) {
-      // লগিং কোনো কারণে ফেইল করলে যেন মূল অপারেশন আটকে না যায়
+      // লগিং কোনো কারণে ফেইল করলে যেন মূল অপারেশন আটকে না যায়
     }
   }
 }

@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../../../rents/domain/entities/monthly_rent.dart';
 import 'billing_rule.dart';
 import 'monthly_bill.dart';
@@ -5,6 +6,8 @@ import 'monthly_bill.dart';
 enum PayableBillCollection { monthlyBills, monthlyRents }
 
 class TenantPayableBill {
+  static const double _amountTolerance = 0.001;
+
   final String id;
   final String ownerId;
   final String propertyId;
@@ -44,32 +47,58 @@ class TenantPayableBill {
     required this.collection,
   }) : billingPeriodEnd = billingPeriodEnd ?? billingPeriodStart;
 
+  String get _normalizedStatus => status.trim();
+
   /// Unique composite key across collections (`monthlyRents` and `monthlyBills`).
   String get uniqueKey => '${collection.name}_$id';
 
+  bool get isCancelled => _normalizedStatus == 'cancelled';
+
   double get remainingAmount {
+    if (isCancelled || _normalizedStatus == 'paid') {
+      return 0.0;
+    }
+
     final remaining = amount - paidAmount;
-    return remaining > 0 ? remaining : 0;
+    if (!remaining.isFinite || remaining <= _amountTolerance) {
+      return 0.0;
+    }
+
+    return remaining;
   }
 
   bool get isPayable =>
-      status != 'paid' && status != 'cancelled' && remainingAmount > 0;
+      !isCancelled && _normalizedStatus != 'paid' && remainingAmount > 0;
 
-  bool get isPaid => status == 'paid' || remainingAmount <= 0;
+  bool get isPaid =>
+      !isCancelled && (_normalizedStatus == 'paid' || remainingAmount <= 0);
 
-  bool get isPartiallyPaid =>
-      status == 'partiallyPaid' || (paidAmount > 0 && remainingAmount > 0);
+  bool get isPartiallyPaid {
+    if (isCancelled || isPaid) {
+      return false;
+    }
 
-  bool get isOverdue {
+    return _normalizedStatus == 'partiallyPaid' ||
+        (paidAmount.isFinite &&
+            paidAmount > _amountTolerance &&
+            remainingAmount > 0);
+  }
+
+  bool isOverdueAt(DateTime referenceDate) {
     if (!isPayable) return false;
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+    final today = DateTime(
+      referenceDate.year,
+      referenceDate.month,
+      referenceDate.day,
+    );
     final deadline = DateTime(dueDate.year, dueDate.month, dueDate.day);
     return today.isAfter(deadline);
   }
 
+  bool get isOverdue => isOverdueAt(DateTime.now());
+
   String get effectiveStatus {
-    if (status == 'cancelled') return 'cancelled';
+    if (isCancelled) return 'cancelled';
     if (isPaid) return 'paid';
     if (isOverdue) return 'overdue';
     if (isPartiallyPaid) return 'partiallyPaid';
@@ -133,29 +162,115 @@ class TenantPayableBill {
     );
   }
 
-  static String _billTypeTitle(MonthlyBillType type) {
-    switch (type) {
-      case MonthlyBillType.rent:
-        return 'House rent';
-      case MonthlyBillType.water:
-        return 'Water bill';
-      case MonthlyBillType.gas:
-        return 'Gas bill';
-      case MonthlyBillType.garbage:
-        return 'Garbage bill';
-      case MonthlyBillType.serviceCharge:
-        return 'Service charge';
-      case MonthlyBillType.electricity:
-        return 'Electricity bill';
-      case MonthlyBillType.other:
-        return 'Other bill';
-    }
+  TenantPayableBill copyWith({
+    String? id,
+    String? ownerId,
+    String? propertyId,
+    String? unitId,
+    String? tenantId,
+    String? tenantUserId,
+    String? title,
+    MonthlyBillType? billType,
+    BillingValueType? valueType,
+    double? amount,
+    double? paidAmount,
+    String? status,
+    DateTime? billingPeriodStart,
+    DateTime? billingPeriodEnd,
+    DateTime? dueDate,
+    PayableBillCollection? collection,
+  }) {
+    return TenantPayableBill(
+      id: id ?? this.id,
+      ownerId: ownerId ?? this.ownerId,
+      propertyId: propertyId ?? this.propertyId,
+      unitId: unitId ?? this.unitId,
+      tenantId: tenantId ?? this.tenantId,
+      tenantUserId: tenantUserId ?? this.tenantUserId,
+      title: title ?? this.title,
+      billType: billType ?? this.billType,
+      valueType: valueType ?? this.valueType,
+      amount: amount ?? this.amount,
+      paidAmount: paidAmount ?? this.paidAmount,
+      status: status ?? this.status,
+      billingPeriodStart: billingPeriodStart ?? this.billingPeriodStart,
+      billingPeriodEnd: billingPeriodEnd ?? this.billingPeriodEnd,
+      dueDate: dueDate ?? this.dueDate,
+      collection: collection ?? this.collection,
+    );
+  }
+
+  static String _billTypeTitle(MonthlyBillType type) => switch (type) {
+    MonthlyBillType.rent => 'House rent',
+    MonthlyBillType.water => 'Water bill',
+    MonthlyBillType.gas => 'Gas bill',
+    MonthlyBillType.garbage => 'Garbage bill',
+    MonthlyBillType.serviceCharge => 'Service charge',
+    MonthlyBillType.electricity => 'Electricity bill',
+    MonthlyBillType.other => 'Other bill',
+  };
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+
+    return other is TenantPayableBill &&
+        other.id == id &&
+        other.ownerId == ownerId &&
+        other.propertyId == propertyId &&
+        other.unitId == unitId &&
+        other.tenantId == tenantId &&
+        other.tenantUserId == tenantUserId &&
+        other.title == title &&
+        other.billType == billType &&
+        other.valueType == valueType &&
+        other.amount == amount &&
+        other.paidAmount == paidAmount &&
+        other.status == status &&
+        other.billingPeriodStart == billingPeriodStart &&
+        other.billingPeriodEnd == billingPeriodEnd &&
+        other.dueDate == dueDate &&
+        other.collection == collection;
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    id,
+    ownerId,
+    propertyId,
+    unitId,
+    tenantId,
+    tenantUserId,
+    title,
+    billType,
+    valueType,
+    amount,
+    paidAmount,
+    status,
+    billingPeriodStart,
+    billingPeriodEnd,
+    dueDate,
+    collection,
+  ]);
+
+  @override
+  String toString() {
+    return 'TenantPayableBill('
+        'uniqueKey: $uniqueKey, '
+        'title: $title, '
+        'billType: ${billType.name}, '
+        'amount: $amount, '
+        'paidAmount: $paidAmount, '
+        'status: $status'
+        ')';
   }
 }
 
 /// Represents a grouped monthly invoice containing both Rent and Utility Bills
 /// for a specific billing month (used in Expandable Monthly Invoices).
 class TenantMonthlyInvoiceGroup {
+  static const double _amountTolerance = 0.001;
+
   final DateTime billingPeriodStart;
   final List<TenantPayableBill> items;
 
@@ -164,25 +279,85 @@ class TenantMonthlyInvoiceGroup {
     required this.items,
   });
 
-  double get totalAmount => items.fold(0, (sum, item) => sum + item.amount);
+  List<TenantPayableBill> get activeItems =>
+      items.where((item) => !item.isCancelled).toList();
 
-  double get totalPaidAmount =>
-      items.fold(0, (sum, item) => sum + item.paidAmount);
+  double get totalAmount => items.fold(
+    0.0,
+    (sum, item) => item.isCancelled ? sum : sum + item.amount,
+  );
 
-  double get totalRemainingAmount =>
-      items.fold(0, (sum, item) => sum + item.remainingAmount);
+  double get totalPaidAmount => items.fold(
+    0.0,
+    (sum, item) => item.isCancelled ? sum : sum + item.paidAmount,
+  );
+
+  double get totalRemainingAmount {
+    final total = items.fold(
+      0.0,
+      (sum, item) => item.isCancelled ? sum : sum + item.remainingAmount,
+    );
+    return total <= _amountTolerance ? 0.0 : total;
+  }
 
   List<TenantPayableBill> get payableItems =>
       items.where((item) => item.isPayable).toList();
 
-  bool get isFullyPaid => payableItems.isEmpty && items.isNotEmpty;
+  bool get isAllCancelled =>
+      items.isNotEmpty && items.every((item) => item.isCancelled);
+
+  bool get isFullyPaid => activeItems.isNotEmpty && payableItems.isEmpty;
 
   bool get hasOverdue => items.any((item) => item.isOverdue);
 
   String get groupStatus {
+    if (isAllCancelled) return 'cancelled';
     if (isFullyPaid) return 'paid';
     if (hasOverdue) return 'overdue';
-    if (totalPaidAmount > 0 && totalRemainingAmount > 0) return 'partiallyPaid';
+    if (totalPaidAmount > _amountTolerance &&
+        totalRemainingAmount > _amountTolerance) {
+      return 'partiallyPaid';
+    }
     return 'unpaid';
+  }
+
+  TenantMonthlyInvoiceGroup copyWith({
+    DateTime? billingPeriodStart,
+    List<TenantPayableBill>? items,
+  }) {
+    return TenantMonthlyInvoiceGroup(
+      billingPeriodStart: billingPeriodStart ?? this.billingPeriodStart,
+      items: items ?? this.items,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+
+    return other is TenantMonthlyInvoiceGroup &&
+        other.billingPeriodStart == billingPeriodStart &&
+        _listEquals(other.items, items);
+  }
+
+  @override
+  int get hashCode => Object.hash(billingPeriodStart, Object.hashAll(items));
+
+  @override
+  String toString() {
+    return 'TenantMonthlyInvoiceGroup('
+        'billingPeriodStart: ${billingPeriodStart.toIso8601String()}, '
+        'items: ${items.length}, '
+        'groupStatus: $groupStatus'
+        ')';
+  }
+
+  static bool _listEquals<T>(List<T> a, List<T> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 }

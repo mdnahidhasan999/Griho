@@ -97,14 +97,26 @@ final currentTenantRentRateProvider = FutureProvider.family<RentRate?, String>((
     return null;
   }
 
-  final property = await ref.read(propertyByIdProvider(unit.propertyId).future);
+  final normalizedPropertyId = unit.propertyId.trim();
+  if (normalizedPropertyId.isEmpty) {
+    return null;
+  }
+
+  final property = await ref.read(
+    propertyByIdProvider(normalizedPropertyId).future,
+  );
   if (property == null) {
+    return null;
+  }
+
+  final normalizedOwnerId = property.ownerId.trim();
+  if (normalizedOwnerId.isEmpty) {
     return null;
   }
 
   return ref.read(getCurrentRentRateProvider)(
     unitId: unit.id,
-    ownerId: property.ownerId,
+    ownerId: normalizedOwnerId,
   );
 });
 
@@ -141,9 +153,15 @@ final rentRateApplicableAtProvider =
       RentRate?,
       ({String unitId, String ownerId, DateTime effectiveAt})
     >((ref, args) async {
+      final normalizedEffectiveAt = DateTime(
+        args.effectiveAt.year,
+        args.effectiveAt.month,
+        args.effectiveAt.day,
+      );
+
       return ref.read(getRentRateApplicableAtProvider)(
         unitId: args.unitId,
         ownerId: args.ownerId,
-        effectiveAt: args.effectiveAt,
+        effectiveAt: normalizedEffectiveAt,
       );
     });

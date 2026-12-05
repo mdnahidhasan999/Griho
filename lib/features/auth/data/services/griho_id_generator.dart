@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -16,6 +17,8 @@ class GrihoIdGenerator {
        _firebaseAuth = firebaseAuth ?? FirebaseAuth.instance,
        _random = random ?? Random.secure();
 
+  static const String _collectionName = 'public_ids';
+  static const String _prefix = 'GRI-';
   static const String _characters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
   static const int _idLength = 8;
@@ -36,38 +39,39 @@ class GrihoIdGenerator {
 
     for (var attempt = 0; attempt < _maxAttempts; attempt++) {
       final publicId = _generateId();
+      final reservationRef = _firestore
+          .collection(_collectionName)
+          .doc(publicId);
 
-      final reservationRef = _firestore.collection('public_ids').doc(publicId);
+      try {
+        final reserved = await _firestore.runTransaction<bool>((
+          transaction,
+        ) async {
+          final snapshot = await transaction.get(reservationRef);
 
-      final reserved = await _firestore.runTransaction<bool>((
-        transaction,
-      ) async {
-        final snapshot = await transaction.get(reservationRef);
+          if (snapshot.exists) {
+            return false;
+          }
 
-        // ---------------------------------------------------------------
-        // ID ALREADY EXISTS
-        // ---------------------------------------------------------------
+          transaction.set(reservationRef, {
+            'publicId': publicId,
+            'uid': currentUser.uid,
+            'createdBy': currentUser.uid,
+            'createdAt': FieldValue.serverTimestamp(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
 
-        if (snapshot.exists) {
-          return false;
-        }
-
-        // ---------------------------------------------------------------
-        // RESERVE NEW ID
-        // ---------------------------------------------------------------
-
-        transaction.set(reservationRef, {
-          'publicId': publicId,
-          'uid': currentUser.uid,
-          'createdBy': currentUser.uid,
-          'createdAt': FieldValue.serverTimestamp(),
+          return true;
         });
 
-        return true;
-      });
-
-      if (reserved) {
-        return publicId;
+        if (reserved) {
+          return publicId;
+        }
+      } on FirebaseException catch (e) {
+        if (e.code == 'already-exists' || e.code == 'aborted') {
+          continue;
+        }
+        rethrow;
       }
     }
 
@@ -87,35 +91,31 @@ class GrihoIdGenerator {
       return;
     }
 
-    final normalizedPublicId = publicId.trim();
+    final normalizedPublicId = publicId.trim().toUpperCase();
 
-    if (normalizedPublicId.isEmpty) {
+    if (normalizedPublicId.isEmpty || normalizedPublicId.contains('/')) {
       return;
     }
 
     final reservationRef = _firestore
-        .collection('public_ids')
+        .collection(_collectionName)
         .doc(normalizedPublicId);
 
-    final snapshot = await reservationRef.get();
+    await _firestore.runTransaction((transaction) async {
+      final snapshot = await transaction.get(reservationRef);
 
-    if (!snapshot.exists) {
-      return;
-    }
+      if (!snapshot.exists) {
+        return;
+      }
 
-    final data = snapshot.data();
+      final data = snapshot.data();
 
-    if (data == null) {
-      return;
-    }
+      if (data == null || data['createdBy'] != currentUser.uid) {
+        return;
+      }
 
-    final createdBy = data['createdBy'];
-
-    if (createdBy != currentUser.uid) {
-      return;
-    }
-
-    await reservationRef.delete();
+      transaction.delete(reservationRef);
+    });
   }
 
   // ==========================================================================
@@ -123,13 +123,13 @@ class GrihoIdGenerator {
   // ==========================================================================
 
   String _generateId() {
-    final buffer = StringBuffer();
+    final buffer = StringBuffer(_prefix);
 
     for (var i = 0; i < _idLength; i++) {
       final index = _random.nextInt(_characters.length);
       buffer.write(_characters[index]);
     }
 
-    return 'GRI-${buffer.toString()}';
+    return buffer.toString();
   }
 }

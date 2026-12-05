@@ -49,37 +49,50 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
   }
 
   Stream<QuerySnapshot> _getAccessStream(String uid) {
-    if (_accessStream == null || _accessStreamUid != uid) {
-      _accessStreamUid = uid;
-      _accessStream = FirebaseFirestore.instance
-          .collection('staffAccess')
-          .where('userId', isEqualTo: uid)
-          .where('staffRole', isEqualTo: 'caretaker')
-          .snapshots();
+    final normalizedUid = uid.trim();
+    if (_accessStream == null || _accessStreamUid != normalizedUid) {
+      _accessStreamUid = normalizedUid;
+      if (normalizedUid.isEmpty) {
+        _accessStream = const Stream<QuerySnapshot>.empty();
+      } else {
+        _accessStream = FirebaseFirestore.instance
+            .collection('staffAccess')
+            .where('userId', isEqualTo: normalizedUid)
+            .where('staffRole', isEqualTo: 'caretaker')
+            .snapshots();
+      }
     }
     return _accessStream!;
   }
 
   void _ensurePropertyStreams(String propertyId) {
-    if (_activeStreamsPropId == propertyId) {
+    final normalizedPropId = propertyId.trim();
+    if (normalizedPropId.isEmpty) {
+      _activeStreamsPropId = null;
+      _issuesStream = const Stream<QuerySnapshot>.empty();
+      _visitorsStream = const Stream<QuerySnapshot>.empty();
       return;
     }
-    _activeStreamsPropId = propertyId;
+
+    if (_activeStreamsPropId == normalizedPropId) {
+      return;
+    }
+    _activeStreamsPropId = normalizedPropId;
     final db = FirebaseFirestore.instance;
     _issuesStream = db
         .collection('maintenanceRequests')
-        .where('propertyId', isEqualTo: propertyId)
+        .where('propertyId', isEqualTo: normalizedPropId)
         .limit(50)
         .snapshots();
     _visitorsStream = db
         .collection('visitorLogs')
-        .where('propertyId', isEqualTo: propertyId)
+        .where('propertyId', isEqualTo: normalizedPropId)
         .limit(50)
         .snapshots();
   }
 
   Future<HomeDocList> _getOrFetchInvites(dynamic profile) {
-    final uid = profile.uid.toString().trim();
+    final uid = (profile?.uid ?? '').toString().trim();
     if (_invitesFuture == null || _cachedForUid != uid) {
       _cachedForUid = uid;
       _invitesFuture = GrihoStaffInviteService.fetchPendingStaffInvites(
@@ -91,8 +104,11 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
   }
 
   void _refreshInvites(dynamic profile) {
+    if (!mounted) {
+      return;
+    }
     setState(() {
-      _cachedForUid = profile.uid.toString().trim();
+      _cachedForUid = (profile?.uid ?? '').toString().trim();
       _invitesFuture = GrihoStaffInviteService.fetchPendingStaffInvites(
         profile: profile,
         staffRole: 'caretaker',
@@ -150,34 +166,39 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
     required String actorName,
   }) async {
     final data = homeAsMap(doc.data());
-    String note = '';
+    var note = '';
 
     if (nextStatus == 'resolved') {
       final noteCtrl = TextEditingController();
-      final confirmedNote = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Mark Issue Resolved'),
-          content: GrihoTextField(
-            controller: noteCtrl,
-            label: 'Resolution Note (Optional)',
-            hint: 'e.g. Pipe leak repaired and tested',
-            maxLines: 2,
+      String? confirmedNote;
+      try {
+        confirmedNote = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Mark Issue Resolved'),
+            content: GrihoTextField(
+              controller: noteCtrl,
+              label: 'Resolution Note (Optional)',
+              hint: 'e.g. Pipe leak repaired and tested',
+              maxLines: 2,
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, noteCtrl.text.trim()),
+                child: const Text('Complete'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, noteCtrl.text.trim()),
-              child: const Text('Complete'),
-            ),
-          ],
-        ),
-      );
-      noteCtrl.dispose();
-      if (confirmedNote == null) {
+        );
+      } finally {
+        noteCtrl.dispose();
+      }
+
+      if (confirmedNote == null || !mounted) {
         return;
       }
       note = confirmedNote;
@@ -193,8 +214,8 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
       });
 
       await AuditLoggerService.log(
-        ownerId: (data['ownerId'] ?? '').toString(),
-        propertyId: (data['propertyId'] ?? '').toString(),
+        ownerId: (data['ownerId'] ?? '').toString().trim(),
+        propertyId: (data['propertyId'] ?? '').toString().trim(),
         propertyName: (data['propertyName'] ?? 'Building').toString(),
         category: 'maintenance',
         actorRole: 'caretaker',
@@ -290,9 +311,10 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
       }
 
       await FirebaseFirestore.instance.collection('visitorLogs').add({
-        'ownerId': activeAssignment['ownerId'],
-        'propertyId': activeAssignment['propertyId'],
-        'propertyName': activeAssignment['propertyName'],
+        'ownerId': (activeAssignment['ownerId'] ?? '').toString().trim(),
+        'propertyId': (activeAssignment['propertyId'] ?? '').toString().trim(),
+        'propertyName': (activeAssignment['propertyName'] ?? 'Building')
+            .toString(),
         'visitorName': nameCtrl.text.trim(),
         'visitorPhone': phoneCtrl.text.trim(),
         'targetUnit': unitCtrl.text.trim(),
@@ -329,7 +351,7 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
   }) async {
     final titleCtrl = TextEditingController();
     final messageCtrl = TextEditingController();
-    String priority = 'normal';
+    var priority = 'normal';
 
     try {
       final posted = await showDialog<bool>(
@@ -405,9 +427,10 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
       }
 
       await FirebaseFirestore.instance.collection('buildingNotices').add({
-        'ownerId': activeAssignment['ownerId'],
-        'propertyId': activeAssignment['propertyId'],
-        'propertyName': activeAssignment['propertyName'],
+        'ownerId': (activeAssignment['ownerId'] ?? '').toString().trim(),
+        'propertyId': (activeAssignment['propertyId'] ?? '').toString().trim(),
+        'propertyName': (activeAssignment['propertyName'] ?? 'Building')
+            .toString(),
         'title': titleCtrl.text.trim(),
         'message': messageCtrl.text.trim(),
         'priority': priority,
@@ -433,6 +456,7 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
   }
 
   void _openMaintenanceSheet(String propertyId, String actorName) {
+    _ensurePropertyStreams(propertyId);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -441,7 +465,7 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
         child: SizedBox(
           height: MediaQuery.of(context).size.height * 0.72,
           child: _CaretakerMaintenanceList(
-            propertyId: propertyId,
+            stream: _issuesStream,
             onUpdateStatus: (doc, status) => _updateTicketStatus(
               doc: doc,
               nextStatus: status,
@@ -458,6 +482,7 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
     HomeJsonMap activeAssignment,
     dynamic profile,
   ) {
+    _ensurePropertyStreams(propertyId);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -466,11 +491,27 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
         child: SizedBox(
           height: MediaQuery.of(context).size.height * 0.72,
           child: _CaretakerVisitorSheet(
-            propertyId: propertyId,
+            stream: _visitorsStream,
             onAddVisitor: () => _showAddVisitorDialog(
               activeAssignment: activeAssignment,
               profile: profile,
             ),
+            onCheckOut: (doc) async {
+              try {
+                await doc.reference.update({
+                  'status': 'checked_out',
+                  'checkOutAt': FieldValue.serverTimestamp(),
+                });
+              } catch (e) {
+                if (!mounted) {
+                  return;
+                }
+                GrihoFeedback.showError(
+                  context,
+                  'Failed to check out visitor: $e',
+                );
+              }
+            },
           ),
         ),
       ),
@@ -572,11 +613,13 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
                   }
 
                   final currentAssignment = activeAccessList.firstWhere(
-                    (a) => a['propertyId'] == _selectedPropertyId,
+                    (a) =>
+                        (a['propertyId'] ?? '').toString().trim() ==
+                        _selectedPropertyId,
                     orElse: () => activeAccessList.first,
                   );
                   final activePropertyId =
-                      (currentAssignment['propertyId'] ?? '').toString();
+                      (currentAssignment['propertyId'] ?? '').toString().trim();
                   final activePropertyName =
                       (currentAssignment['propertyName'] ?? 'Assigned Building')
                           .toString();
@@ -664,7 +707,9 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
                                     items: activeAccessList
                                         .map(
                                           (a) => DropdownMenuItem<String>(
-                                            value: a['propertyId'].toString(),
+                                            value: (a['propertyId'] ?? '')
+                                                .toString()
+                                                .trim(),
                                             child: Text(
                                               (a['propertyName'] ?? 'Building')
                                                   .toString(),
@@ -673,7 +718,7 @@ class _CaretakerHomeScreenState extends ConsumerState<CaretakerHomeScreen> {
                                         )
                                         .toList(),
                                     onChanged: (v) {
-                                      if (v != null) {
+                                      if (v != null && mounted) {
                                         setState(() => _selectedPropertyId = v);
                                       }
                                     },
@@ -930,24 +975,21 @@ class _MaintenancePreviewList extends StatelessWidget {
 }
 
 class _CaretakerMaintenanceList extends StatelessWidget {
-  final String propertyId;
+  final Stream<QuerySnapshot> stream;
   final void Function(DocumentSnapshot doc, String status) onUpdateStatus;
 
   const _CaretakerMaintenanceList({
-    required this.propertyId,
+    required this.stream,
     required this.onUpdateStatus,
   });
 
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('maintenanceRequests')
-          .where('propertyId', isEqualTo: propertyId)
-          .limit(50)
-          .snapshots(),
+      stream: stream,
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
           return const GrihoLoadingView(message: 'Loading tickets...');
         }
         final docs = (snapshot.data?.docs ?? []).where((doc) {
@@ -972,25 +1014,24 @@ class _CaretakerMaintenanceList extends StatelessWidget {
 }
 
 class _CaretakerVisitorSheet extends StatelessWidget {
-  final String propertyId;
+  final Stream<QuerySnapshot> stream;
   final VoidCallback onAddVisitor;
+  final Future<void> Function(DocumentSnapshot doc) onCheckOut;
 
   const _CaretakerVisitorSheet({
-    required this.propertyId,
+    required this.stream,
     required this.onAddVisitor,
+    required this.onCheckOut,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('visitorLogs')
-          .where('propertyId', isEqualTo: propertyId)
-          .limit(50)
-          .snapshots(),
+      stream: stream,
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
           return const GrihoLoadingView(message: 'Loading visitor log...');
         }
         final docs = snapshot.data?.docs ?? [];
@@ -1076,12 +1117,7 @@ class _CaretakerVisitorSheet extends StatelessWidget {
                         ),
                         if (isInside)
                           OutlinedButton(
-                            onPressed: () {
-                              doc.reference.update({
-                                'status': 'checked_out',
-                                'checkOutAt': FieldValue.serverTimestamp(),
-                              });
-                            },
+                            onPressed: () => onCheckOut(doc),
                             child: const Text('Check Out'),
                           )
                         else

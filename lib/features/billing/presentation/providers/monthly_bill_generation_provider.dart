@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/entities/monthly_bill.dart';
@@ -7,7 +8,6 @@ import 'monthly_bill_provider.dart';
 
 final generateMonthlyBillsProvider = Provider<GenerateMonthlyBills>((ref) {
   final billingRuleRepository = ref.read(billingRuleRepositoryProvider);
-
   final monthlyBillRepository = ref.read(monthlyBillRepositoryProvider);
 
   return GenerateMonthlyBills(
@@ -28,8 +28,8 @@ final generatePropertyMonthlyBillsProvider =
       final generateMonthlyBills = ref.read(generateMonthlyBillsProvider);
 
       return generateMonthlyBills(
-        ownerId: params.ownerId,
-        propertyId: params.propertyId,
+        ownerId: params.ownerId.trim(),
+        propertyId: params.propertyId.trim(),
         targets: params.targets,
         billingPeriodStart: params.billingPeriodStart,
         billingPeriodEnd: params.billingPeriodEnd,
@@ -55,4 +55,66 @@ class GenerateMonthlyBillsParams {
     required this.billingPeriodEnd,
     required this.dueDate,
   });
+
+  GenerateMonthlyBillsParams copyWith({
+    String? ownerId,
+    String? propertyId,
+    List<MonthlyBillTarget>? targets,
+    DateTime? billingPeriodStart,
+    DateTime? billingPeriodEnd,
+    DateTime? dueDate,
+  }) {
+    return GenerateMonthlyBillsParams(
+      ownerId: ownerId ?? this.ownerId,
+      propertyId: propertyId ?? this.propertyId,
+      targets: targets ?? this.targets,
+      billingPeriodStart: billingPeriodStart ?? this.billingPeriodStart,
+      billingPeriodEnd: billingPeriodEnd ?? this.billingPeriodEnd,
+      dueDate: dueDate ?? this.dueDate,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+
+    return other is GenerateMonthlyBillsParams &&
+        other.ownerId == ownerId &&
+        other.propertyId == propertyId &&
+        _listEquals(other.targets, targets) &&
+        other.billingPeriodStart == billingPeriodStart &&
+        other.billingPeriodEnd == billingPeriodEnd &&
+        other.dueDate == dueDate;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    ownerId,
+    propertyId,
+    Object.hashAll(targets),
+    billingPeriodStart,
+    billingPeriodEnd,
+    dueDate,
+  );
+
+  @override
+  String toString() {
+    return 'GenerateMonthlyBillsParams('
+        'ownerId: $ownerId, '
+        'propertyId: $propertyId, '
+        'targets: ${targets.length}, '
+        'billingPeriodStart: ${billingPeriodStart.toIso8601String()}, '
+        'billingPeriodEnd: ${billingPeriodEnd.toIso8601String()}, '
+        'dueDate: ${dueDate.toIso8601String()}'
+        ')';
+  }
+
+  static bool _listEquals<T>(List<T> a, List<T> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 }

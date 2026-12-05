@@ -32,7 +32,7 @@ class MonthlyRentCalculator {
     required DateTime tenancyStart,
     DateTime? tenancyEnd,
   }) {
-    if (monthlyRate <= 0) {
+    if (!monthlyRate.isFinite || monthlyRate <= 0) {
       throw ArgumentError('Monthly rent rate must be greater than zero.');
     }
 
@@ -47,23 +47,19 @@ class MonthlyRentCalculator {
       );
     }
 
-    if (tenancyEnd != null && tenancyEnd.isBefore(tenancyStart)) {
-      throw ArgumentError('Tenancy end cannot be before tenancy start.');
-    }
-
     final billingStart = _dateOnly(billingPeriodStart);
-
-    final billingEndInclusive = billingPeriodEnd.subtract(
-      const Duration(days: 1),
+    final normalizedBillingEnd = _dateOnly(
+      billingPeriodEnd.subtract(const Duration(days: 1)),
     );
-
-    final normalizedBillingEnd = _dateOnly(billingEndInclusive);
-
     final normalizedTenancyStart = _dateOnly(tenancyStart);
-
     final normalizedTenancyEnd = tenancyEnd == null
         ? null
         : _dateOnly(tenancyEnd);
+
+    if (normalizedTenancyEnd != null &&
+        normalizedTenancyEnd.isBefore(normalizedTenancyStart)) {
+      throw ArgumentError('Tenancy end cannot be before tenancy start.');
+    }
 
     // A tenancy that starts after the last actual
     // billing day cannot generate rent.
@@ -91,7 +87,6 @@ class MonthlyRentCalculator {
     // ------------------------------------------------------------------------
 
     final effectiveStart = _maxDate(billingStart, normalizedTenancyStart);
-
     final effectiveEnd = _minDate(
       normalizedBillingEnd,
       normalizedTenancyEnd ?? normalizedBillingEnd,
@@ -131,7 +126,6 @@ class MonthlyRentCalculator {
     }
 
     final prorationFactor = chargeableDays / daysInBillingPeriod;
-
     final amount = _roundCurrency(monthlyRate * prorationFactor);
 
     return MonthlyRentCalculation(
@@ -154,10 +148,10 @@ class MonthlyRentCalculator {
   }
 
   int _inclusiveDays(DateTime start, DateTime end) {
-    final startDate = _dateOnly(start);
-    final endDate = _dateOnly(end);
+    final startUtc = DateTime.utc(start.year, start.month, start.day);
+    final endUtc = DateTime.utc(end.year, end.month, end.day);
 
-    return endDate.difference(startDate).inDays + 1;
+    return endUtc.difference(startUtc).inDays + 1;
   }
 
   DateTime _dateOnly(DateTime value) {

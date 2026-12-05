@@ -26,6 +26,15 @@ class TenantInvitationsScreen extends ConsumerWidget {
 class _InvitationList extends ConsumerWidget {
   const _InvitationList();
 
+  Future<void> _refreshInvitations(WidgetRef ref) async {
+    ref.invalidate(recipientInvitationsProvider);
+    try {
+      await ref.read(recipientInvitationsProvider.future);
+    } catch (_) {
+      // Error state is handled by watching recipientInvitationsProvider.
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final invitationsAsync = ref.watch(recipientInvitationsProvider);
@@ -40,17 +49,14 @@ class _InvitationList extends ConsumerWidget {
             title: 'Unable to load invitations',
             subtitle: 'Please check your connection and try again.',
             actionLabel: 'Retry',
-            onAction: () => ref.invalidate(recipientInvitationsProvider),
+            onAction: () => _refreshInvitations(ref),
           ),
         ),
       ),
       data: (invitations) {
         if (invitations.isEmpty) {
           return RefreshIndicator(
-            onRefresh: () async {
-              ref.invalidate(recipientInvitationsProvider);
-              await ref.read(recipientInvitationsProvider.future);
-            },
+            onRefresh: () => _refreshInvitations(ref),
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(24),
@@ -70,26 +76,22 @@ class _InvitationList extends ConsumerWidget {
         final sorted = List<TenantInvitation>.from(invitations)
           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-        final pendingInvitations = sorted
-            .where(
-              (inv) =>
-                  inv.status == TenantInvitationStatus.pending &&
-                  !inv.isExpired,
-            )
-            .toList();
+        final pendingInvitations = List<TenantInvitation>.unmodifiable(
+          sorted.where(
+            (inv) =>
+                inv.status == TenantInvitationStatus.pending && !inv.isExpired,
+          ),
+        );
 
-        final historicalInvitations = sorted
-            .where(
-              (inv) =>
-                  inv.status != TenantInvitationStatus.pending || inv.isExpired,
-            )
-            .toList();
+        final historicalInvitations = List<TenantInvitation>.unmodifiable(
+          sorted.where(
+            (inv) =>
+                inv.status != TenantInvitationStatus.pending || inv.isExpired,
+          ),
+        );
 
         return RefreshIndicator(
-          onRefresh: () async {
-            ref.invalidate(recipientInvitationsProvider);
-            await ref.read(recipientInvitationsProvider.future);
-          },
+          onRefresh: () => _refreshInvitations(ref),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
@@ -245,11 +247,13 @@ class _PendingInvitationCard extends StatelessWidget {
   const _PendingInvitationCard({required this.invitation});
 
   void _openReceiveScreen(BuildContext context) {
+    final token = invitation.token.trim();
+    if (token.isEmpty) return;
+
     // Live stream provider updates automatically if accepted/declined — no manual invalidation needed.
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            TenantInvitationReceiveScreen(invitationToken: invitation.token),
+        builder: (_) => TenantInvitationReceiveScreen(invitationToken: token),
       ),
     );
   }
@@ -296,7 +300,9 @@ class _PendingInvitationCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          invitation.propertyName ?? 'Property Invitation',
+                          invitation.propertyName?.trim().isNotEmpty == true
+                              ? invitation.propertyName!.trim()
+                              : 'Property Invitation',
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
@@ -388,6 +394,7 @@ class _HistoricalInvitationCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final token = invitation.token.trim();
 
     return Material(
       color: theme.colorScheme.surfaceContainerLow,
@@ -397,15 +404,16 @@ class _HistoricalInvitationCard extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () {
-          Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => TenantInvitationReceiveScreen(
-                invitationToken: invitation.token,
-              ),
-            ),
-          );
-        },
+        onTap: token.isEmpty
+            ? null
+            : () {
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        TenantInvitationReceiveScreen(invitationToken: token),
+                  ),
+                );
+              },
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -419,7 +427,9 @@ class _HistoricalInvitationCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          invitation.propertyName ?? 'Property',
+                          invitation.propertyName?.trim().isNotEmpty == true
+                              ? invitation.propertyName!.trim()
+                              : 'Property',
                           style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),

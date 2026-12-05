@@ -63,6 +63,10 @@ class _OwnerBillingRulesScreenState
         title: const Text('Billing Management'),
         bottom: TabBar(
           controller: _tabController,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white.withValues(alpha: 0.72),
+          indicatorColor: GrihoColors.softMint,
+          indicatorWeight: 3,
           tabs: const [
             Tab(
               icon: Icon(Iconsax.document_text, size: 19),
@@ -91,9 +95,12 @@ class _OwnerBillingRulesScreenState
             return;
           }
 
+          final ownerId = selectedProperty.ownerId.trim();
+          final propertyId = selectedProperty.id.trim();
+
           await AuditLoggerService.log(
-            ownerId: selectedProperty.ownerId,
-            propertyId: selectedProperty.id,
+            ownerId: ownerId,
+            propertyId: propertyId,
             propertyName: selectedProperty.name,
             category: 'billing',
             actionTitle: 'Billing Rule Created',
@@ -101,9 +108,13 @@ class _OwnerBillingRulesScreenState
                 'A new utility billing rule was configured for ${selectedProperty.name}.',
           );
 
+          if (!mounted) {
+            return;
+          }
+
           _invalidatePropertyBillingData(
-            ownerId: selectedProperty.ownerId,
-            propertyId: selectedProperty.id,
+            ownerId: ownerId,
+            propertyId: propertyId,
           );
         },
         icon: const Icon(Iconsax.add),
@@ -200,7 +211,7 @@ class _OwnerBillingRulesScreenState
                     propertyName: selectedProperty.name,
                     properties: properties,
                     onPropertyChanged: (value) {
-                      if (value == null || value.isEmpty) {
+                      if (!mounted || value == null || value.isEmpty) {
                         return;
                       }
                       setState(() => _selectedPropertyId = value);
@@ -219,7 +230,7 @@ class _OwnerBillingRulesScreenState
                     properties: properties,
                     selectedPropertyId: selectedPropertyId,
                     onPropertyChanged: (value) {
-                      if (value == null || value.isEmpty) {
+                      if (!mounted || value == null || value.isEmpty) {
                         return;
                       }
                       setState(() => _selectedPropertyId = value);
@@ -238,22 +249,34 @@ class _OwnerBillingRulesScreenState
     required String ownerId,
     required String propertyId,
   }) {
+    final normalizedOwnerId = ownerId.trim();
+    final normalizedPropertyId = propertyId.trim();
+
     ref.invalidate(
-      propertyBillingRulesProvider((ownerId: ownerId, propertyId: propertyId)),
+      propertyBillingRulesProvider((
+        ownerId: normalizedOwnerId,
+        propertyId: normalizedPropertyId,
+      )),
     );
     ref.invalidate(
       propertyMonthlyBillHistoryProvider((
-        ownerId: ownerId,
-        propertyId: propertyId,
+        ownerId: normalizedOwnerId,
+        propertyId: normalizedPropertyId,
       )),
     );
+    ref
+        .read(generateMonthlyChargesControllerProvider.notifier)
+        .invalidateMonthSyncLock(
+          ownerId: normalizedOwnerId,
+          propertyId: normalizedPropertyId,
+        );
   }
 
   Future<void> _generateMonthlyChargesManually({
     required String ownerId,
     required Property property,
   }) async {
-    final propertyId = property.id;
+    final propertyId = property.id.trim();
     final now = DateTime.now();
 
     final selectedMonth = await showDatePicker(
@@ -522,7 +545,7 @@ class _RulesTab extends ConsumerWidget {
       },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
         children: [
           Container(
             padding: const EdgeInsets.all(14),
@@ -639,7 +662,12 @@ class _RulesTab extends ConsumerWidget {
               final currentMonthEnd = DateTime(now.year, now.month + 1, 1);
 
               final activeCurrentMonthRules = rules
-                  .where((rule) => rule.isEffectiveForMonth(currentMonthStart))
+                  .where(
+                    (rule) => rule.isEffectiveForMonth(
+                      currentMonthStart,
+                      includeSupersededFixed: true,
+                    ),
+                  )
                   .toList();
 
               final currentMonthUtilityBills = bills.where((b) {
@@ -782,7 +810,7 @@ class _RulesTab extends ConsumerWidget {
     );
   }
 
-  List<({String unitId, String floorId, String tenantId})>
+  List<({String unitId, String floorId, String tenantId, String? tenantUserId})>
   _resolveActiveMonthTargets({
     required String propertyId,
     required List<Unit> units,
@@ -794,7 +822,15 @@ class _RulesTab extends ConsumerWidget {
         unit.id.trim(): unit.floorNumber.toString().trim(),
     };
 
-    final result = <({String unitId, String floorId, String tenantId})>[];
+    final result =
+        <
+          ({
+            String unitId,
+            String floorId,
+            String tenantId,
+            String? tenantUserId,
+          })
+        >[];
     for (final tenant in tenants) {
       if (tenant.status != TenantStatus.active) {
         continue;
@@ -814,10 +850,14 @@ class _RulesTab extends ConsumerWidget {
         continue;
       }
 
+      final normalizedUserId = tenant.userId?.trim();
       result.add((
         unitId: unitId,
         floorId: floorId,
         tenantId: tenant.id.trim(),
+        tenantUserId: normalizedUserId == null || normalizedUserId.isEmpty
+            ? null
+            : normalizedUserId,
       ));
     }
 
@@ -827,25 +867,34 @@ class _RulesTab extends ConsumerWidget {
   bool _ruleMatchesTarget({
     required BillingRule rule,
     required String propertyId,
-    required ({String unitId, String floorId, String tenantId}) target,
+    required ({
+      String unitId,
+      String floorId,
+      String tenantId,
+      String? tenantUserId,
+    })
+    target,
   }) {
+    final scopeId = rule.scopeId.trim();
     switch (rule.scopeType) {
       case BillingScopeType.property:
-        return rule.scopeId.trim().isEmpty ||
-            rule.scopeId.trim() == propertyId.trim();
+        return scopeId.isEmpty || scopeId == propertyId.trim();
       case BillingScopeType.floor:
-        return rule.scopeId.trim() == target.floorId;
+        return scopeId == target.floorId;
       case BillingScopeType.unit:
-        return rule.scopeId.trim() == target.unitId;
+        return scopeId == target.unitId;
       case BillingScopeType.tenant:
-        return rule.scopeId.trim() == target.tenantId;
+        return scopeId == target.tenantId ||
+            (target.tenantUserId != null && scopeId == target.tenantUserId);
     }
   }
 
   _RuleMonthEvaluation _evaluateRuleMonthProgress({
     required BillingRule rule,
     required List<BillingRule> activeCurrentMonthRules,
-    required List<({String unitId, String floorId, String tenantId})>
+    required List<
+      ({String unitId, String floorId, String tenantId, String? tenantUserId})
+    >
     activeTargets,
     required List<MonthlyBill> currentMonthBills,
     required List<MonthlyBill> allPropertyBills,
@@ -918,8 +967,8 @@ class _RulesTab extends ConsumerWidget {
       final existingBill = currentMonthBills
           .where(
             (b) =>
-                b.unitId == target.unitId &&
-                b.tenantId == target.tenantId &&
+                b.unitId.trim() == target.unitId &&
+                b.tenantId.trim() == target.tenantId &&
                 b.type.name == rule.chargeType.name,
           )
           .firstOrNull;
@@ -1028,7 +1077,7 @@ class _GeneratedBillsTab extends ConsumerWidget {
       },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
         children: [
           Container(
             padding: const EdgeInsets.all(16),
@@ -1109,6 +1158,9 @@ class _GeneratedBillsTab extends ConsumerWidget {
                 monthlyGroups.putIfAbsent(key, () => []).add(bill);
               }
 
+              final sortedEntries = monthlyGroups.entries.toList()
+                ..sort((a, b) => b.key.compareTo(a.key));
+
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1131,7 +1183,7 @@ class _GeneratedBillsTab extends ConsumerWidget {
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
-                          '${monthlyGroups.length} Month(s)',
+                          '${sortedEntries.length} Month(s)',
                           style: theme.textTheme.labelSmall?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
@@ -1140,7 +1192,7 @@ class _GeneratedBillsTab extends ConsumerWidget {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  for (final entry in monthlyGroups.entries) ...[
+                  for (final entry in sortedEntries) ...[
                     _MonthBatchCard(
                       ownerId: ownerId,
                       propertyId: propertyId,
@@ -1156,6 +1208,14 @@ class _GeneratedBillsTab extends ConsumerWidget {
                             propertyId: propertyId,
                           )),
                         );
+                        ref
+                            .read(
+                              generateMonthlyChargesControllerProvider.notifier,
+                            )
+                            .invalidateMonthSyncLock(
+                              ownerId: ownerId,
+                              propertyId: propertyId,
+                            );
                       },
                     ),
                     const SizedBox(height: 12),
@@ -1206,6 +1266,10 @@ class _MonthBatchCard extends StatelessWidget {
     BuildContext context, {
     required bool share,
   }) async {
+    if (bills.isEmpty) {
+      return;
+    }
+
     try {
       final monthLabel = formatBillingMonthYear(bills.first.billingPeriodStart);
       final activeBills = bills
@@ -1228,8 +1292,11 @@ class _MonthBatchCard extends StatelessWidget {
         ];
       }).toList();
 
-      final fileName =
-          'Griho_Billing_${propertyName.replaceAll(' ', '_')}_$periodKey';
+      final safePropertySlug = propertyName.trim().replaceAll(
+        RegExp(r'\s+'),
+        '_',
+      );
+      final fileName = 'Griho_Billing_${safePropertySlug}_$periodKey';
       final summary =
           'Total Active Billed: BDT ${formatBillingAmount(totalBilled)}   |   '
           'Collected: BDT ${formatBillingAmount(totalPaid)}   |   '
@@ -1279,6 +1346,10 @@ class _MonthBatchCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (bills.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
     final theme = Theme.of(context);
     final firstBill = bills.first;
     final activeBills = bills
@@ -1630,7 +1701,7 @@ class _DetailedBillItemState extends ConsumerState<_DetailedBillItem> {
     final canCancel =
         bill.type != MonthlyBillType.rent &&
         bill.status == MonthlyBillStatus.unpaid &&
-        bill.paidAmount == 0;
+        bill.paidAmount <= 0.001;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -1771,14 +1842,31 @@ class _BillingRuleCard extends ConsumerWidget {
             RouteNames.editBillingRule,
             extra: rule,
           );
-          // EditBillingRuleScreen already logs the audit entry; just invalidate cache here.
+          if (!context.mounted) {
+            return;
+          }
+          // EditBillingRuleScreen already logs the audit entry; refresh caches here.
           if (result == true) {
+            final normalizedOwnerId = ownerId.trim();
+            final normalizedPropertyId = rule.propertyId.trim();
             ref.invalidate(
               propertyBillingRulesProvider((
-                ownerId: ownerId,
-                propertyId: rule.propertyId,
+                ownerId: normalizedOwnerId,
+                propertyId: normalizedPropertyId,
               )),
             );
+            ref.invalidate(
+              propertyMonthlyBillHistoryProvider((
+                ownerId: normalizedOwnerId,
+                propertyId: normalizedPropertyId,
+              )),
+            );
+            ref
+                .read(generateMonthlyChargesControllerProvider.notifier)
+                .invalidateMonthSyncLock(
+                  ownerId: normalizedOwnerId,
+                  propertyId: normalizedPropertyId,
+                );
           }
         },
         child: Padding(

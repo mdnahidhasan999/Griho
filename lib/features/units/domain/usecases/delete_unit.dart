@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../repositories/unit_repository.dart';
 
 class DeleteUnit {
@@ -6,10 +7,12 @@ class DeleteUnit {
   const DeleteUnit(this._repository);
 
   Future<void> call(String unitId) async {
-    if (unitId.trim().isEmpty) {
+    final normalizedUnitId = unitId.trim();
+
+    if (normalizedUnitId.isEmpty) {
       throw ArgumentError('Unit ID cannot be empty.');
     }
 
-    await _repository.deleteUnit(unitId);
+    await _repository.deleteUnit(normalizedUnitId);
   }
 }

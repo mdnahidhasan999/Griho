@@ -6,6 +6,11 @@ class DeleteTenant {
   const DeleteTenant({required this._repository});
 
   Future<void> call(String tenantId) {
-    return _repository.deleteTenant(tenantId);
+    final normalizedId = tenantId.trim();
+    if (normalizedId.isEmpty) {
+      throw ArgumentError('Tenant ID cannot be empty.');
+    }
+
+    return _repository.deleteTenant(normalizedId);
   }
 }

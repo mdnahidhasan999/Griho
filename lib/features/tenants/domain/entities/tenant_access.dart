@@ -28,7 +28,7 @@ class TenantAccess {
     String? ownerId,
     String? propertyId,
     String? unitId,
-    String? invitationId,
+    Object? invitationId = _keep,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -39,9 +39,13 @@ class TenantAccess {
       ownerId: ownerId ?? this.ownerId,
       propertyId: propertyId ?? this.propertyId,
       unitId: unitId ?? this.unitId,
-      invitationId: invitationId ?? this.invitationId,
+      invitationId: identical(invitationId, _keep)
+          ? this.invitationId
+          : (invitationId is String ? invitationId : null),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
+
+  static const Object _keep = Object();
 }

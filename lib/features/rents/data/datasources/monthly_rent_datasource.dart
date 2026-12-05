@@ -28,6 +28,7 @@ class MonthlyRentDataSource {
     final propertyId = request.propertyId.trim();
     final unitId = request.unitId.trim();
     final tenantId = request.tenantId.trim();
+    final tenantUserId = request.tenantUserId?.trim();
     final rentRateId = request.rentRateId.trim();
 
     if (ownerId.isEmpty) {
@@ -112,7 +113,9 @@ class MonthlyRentDataSource {
       propertyId: propertyId,
       unitId: unitId,
       tenantId: tenantId,
-      tenantUserId: request.tenantUserId,
+      tenantUserId: (tenantUserId == null || tenantUserId.isEmpty)
+          ? null
+          : tenantUserId,
       rentRateId: rentRateId,
       monthlyRate: request.monthlyRate,
       amount: request.amount,
@@ -295,6 +298,10 @@ class MonthlyRentDataSource {
   // HELPERS
   // ==========================================================================
 
+  String _sanitizeIdPart(String raw) {
+    return raw.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+  }
+
   String _buildDocumentId({
     required String ownerId,
     required String unitId,
@@ -303,9 +310,12 @@ class MonthlyRentDataSource {
     required DateTime chargePeriodStart,
     required DateTime chargePeriodEnd,
   }) {
+    final safeOwnerId = _sanitizeIdPart(ownerId);
+    final safeUnitId = _sanitizeIdPart(unitId);
+    final safeTenantId = _sanitizeIdPart(tenantId);
     final startKey = _formatDateKey(chargePeriodStart);
     final endKey = _formatDateKey(chargePeriodEnd);
-    return '${ownerId}_${unitId}_${tenantId}_${periodKey}_${startKey}_$endKey';
+    return '${safeOwnerId}_${safeUnitId}_${safeTenantId}_${periodKey}_${startKey}_$endKey';
   }
 
   String _formatPeriodKey(DateTime date) {

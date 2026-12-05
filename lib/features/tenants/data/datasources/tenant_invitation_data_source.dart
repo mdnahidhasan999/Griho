@@ -55,11 +55,43 @@ class TenantInvitationDataSource {
     required String ownerId,
     required String propertyId,
   }) async {
-    if (uid == ownerId) {
+    final cleanUid = uid.trim();
+    final cleanOwnerId = ownerId.trim();
+    final cleanPropertyId = propertyId.trim();
+
+    if (cleanUid.isEmpty || cleanOwnerId.isEmpty || cleanPropertyId.isEmpty) {
+      return false;
+    }
+    if (cleanUid == cleanOwnerId) {
       return true;
     }
-    final accessDoc = await _managerAccess.doc('${uid}_$propertyId').get();
-    return accessDoc.exists && accessDoc.data()?['status'] == 'active';
+
+    final accessDoc = await _managerAccess
+        .doc('${cleanUid}_$cleanPropertyId')
+        .get();
+    if (accessDoc.exists && accessDoc.data()?['status'] == 'active') {
+      return true;
+    }
+
+    final managerFieldSnap = await _managerAccess
+        .where('ownerId', isEqualTo: cleanOwnerId)
+        .where('propertyId', isEqualTo: cleanPropertyId)
+        .where('managerUserId', isEqualTo: cleanUid)
+        .where('status', isEqualTo: 'active')
+        .limit(1)
+        .get();
+    if (managerFieldSnap.docs.isNotEmpty) {
+      return true;
+    }
+
+    final uidFieldSnap = await _managerAccess
+        .where('ownerId', isEqualTo: cleanOwnerId)
+        .where('propertyId', isEqualTo: cleanPropertyId)
+        .where('userId', isEqualTo: cleanUid)
+        .where('status', isEqualTo: 'active')
+        .limit(1)
+        .get();
+    return uidFieldSnap.docs.isNotEmpty;
   }
 
   // ================================================================
@@ -125,7 +157,6 @@ class TenantInvitationDataSource {
       throw StateError('You must be signed in to create invitations.');
     }
 
-    // Mandatory email verification before sending any invitation
     await currentUser.reload();
     final refreshedUser = _auth.currentUser;
     if (refreshedUser == null || !refreshedUser.emailVerified) {
@@ -208,14 +239,14 @@ class TenantInvitationDataSource {
 
       final tenant = TenantModel.fromFirestore(tenantSnapshot);
 
-      if (tenant.ownerId != normalizedOwnerId) {
+      if (tenant.ownerId.trim() != normalizedOwnerId) {
         throw StateError(
           'The tenant record does not belong to the property owner.',
         );
       }
 
-      if (tenant.propertyId != normalizedPropertyId ||
-          tenant.unitId != normalizedUnitId) {
+      if (tenant.propertyId.trim() != normalizedPropertyId ||
+          tenant.unitId.trim() != normalizedUnitId) {
         throw StateError(
           'The existing tenant record does not match the selected property and unit.',
         );
@@ -399,11 +430,12 @@ class TenantInvitationDataSource {
 
     final p = _normalize(phone);
     if (p != null) {
-      queries.add(
-        _invitations
-            .where('phone', isEqualTo: PhoneNumberUtils.normalizeAndValidate(p))
-            .limit(30),
-      );
+      try {
+        final normalizedP = PhoneNumberUtils.normalizeAndValidate(p);
+        queries.add(
+          _invitations.where('phone', isEqualTo: normalizedP).limit(30),
+        );
+      } catch (_) {}
     }
     final e = _normalizeEmail(email);
     if (e != null) {
@@ -634,7 +666,6 @@ class TenantInvitationDataSource {
       final propertyReference = _properties.doc(invitation.propertyId);
       final unitReference = _units.doc(invitation.unitId);
 
-      // ALL TRANSACTION READS FIRST
       final tenantSnapshot = await transaction.get(tenantReference);
       final tenantAccessSnapshot = await transaction.get(tenantAccessReference);
       final propertySnapshot = await transaction.get(propertyReference);
@@ -648,7 +679,6 @@ class TenantInvitationDataSource {
 
       final accountData = accountSnapshot.data();
 
-      // Verify recipient identity using the already-read accountSnapshot (saves 1 read).
       _verifyInvitationRecipient(
         invitation: invitation,
         user: currentUser,
@@ -661,11 +691,11 @@ class TenantInvitationDataSource {
 
       final tenant = TenantModel.fromFirestore(tenantSnapshot);
 
-      if (tenant.ownerId != invitation.ownerId) {
+      if (tenant.ownerId.trim() != invitation.ownerId.trim()) {
         throw StateError('Invitation owner does not match tenant owner.');
       }
-      if (tenant.propertyId != invitation.propertyId ||
-          tenant.unitId != invitation.unitId) {
+      if (tenant.propertyId.trim() != invitation.propertyId.trim() ||
+          tenant.unitId.trim() != invitation.unitId.trim()) {
         throw StateError(
           'Tenant record does not match the invitation property and unit.',
         );
@@ -684,7 +714,7 @@ class TenantInvitationDataSource {
       }
       final propertyData = propertySnapshot.data()!;
       if (_normalize(propertyData['ownerId'] as String?) !=
-          invitation.ownerId) {
+          invitation.ownerId.trim()) {
         throw StateError('Invitation property does not belong to its owner.');
       }
 
@@ -693,7 +723,7 @@ class TenantInvitationDataSource {
       }
       final unitData = unitSnapshot.data()!;
       if (_normalize(unitData['propertyId'] as String?) !=
-          invitation.propertyId) {
+          invitation.propertyId.trim()) {
         throw StateError('Invitation unit does not belong to its property.');
       }
 
@@ -730,7 +760,6 @@ class TenantInvitationDataSource {
           currentRentRate == null ||
           currentRentRate.amount != invitation.rentAmount;
 
-      // WRITES START HERE
       final accountEmail = _normalize(
         (accountData?['email'] as String?) ?? currentUser.email,
       )?.toLowerCase();
@@ -752,7 +781,7 @@ class TenantInvitationDataSource {
         'accountStatus': TenantAccountStatus.registered.name,
         'confirmationStatus': TenantConfirmationStatus.confirmed.name,
         'tenancyStartedAt': Timestamp.fromDate(now),
-        'updatedAt': Timestamp.fromDate(now),
+        'updatedAt': FieldValue.serverTimestamp(),
       });
 
       transaction.set(tenantAccessReference, {
@@ -762,19 +791,19 @@ class TenantInvitationDataSource {
         'propertyId': invitation.propertyId,
         'unitId': invitation.unitId,
         'invitationId': invitation.id,
-        'createdAt': Timestamp.fromDate(now),
-        'updatedAt': Timestamp.fromDate(now),
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
       });
 
       transaction.update(unitReference, {
         'status': UnitStatus.occupied.name,
         'tenantUserId': currentUser.uid,
-        'updatedAt': Timestamp.fromDate(now),
+        'updatedAt': FieldValue.serverTimestamp(),
       });
 
       transaction.update(propertyReference, {
         'tenantUserIds': FieldValue.arrayUnion([currentUser.uid]),
-        'updatedAt': Timestamp.fromDate(now),
+        'updatedAt': FieldValue.serverTimestamp(),
       });
 
       if (shouldCreateRentRate) {
@@ -782,7 +811,7 @@ class TenantInvitationDataSource {
           transaction.update(candidateRentRateRef, {
             'effectiveTo': Timestamp.fromDate(now),
             'nextRentRateId': newRentRateReference.id,
-            'updatedAt': Timestamp.fromDate(now),
+            'updatedAt': FieldValue.serverTimestamp(),
           });
         }
 
@@ -811,7 +840,7 @@ class TenantInvitationDataSource {
       transaction.update(invitationReference, {
         'status': TenantInvitationStatus.accepted.name,
         'acceptedAt': Timestamp.fromDate(now),
-        'updatedAt': Timestamp.fromDate(now),
+        'updatedAt': FieldValue.serverTimestamp(),
       });
     });
   }
@@ -865,7 +894,7 @@ class TenantInvitationDataSource {
         transaction.update(reference, {
           'status': TenantInvitationStatus.cancelled.name,
           'cancelledAt': Timestamp.fromDate(now),
-          'updatedAt': Timestamp.fromDate(now),
+          'updatedAt': FieldValue.serverTimestamp(),
         });
         return;
       }
@@ -885,7 +914,7 @@ class TenantInvitationDataSource {
       transaction.update(reference, {
         'status': TenantInvitationStatus.rejected.name,
         'rejectedAt': Timestamp.fromDate(now),
-        'updatedAt': Timestamp.fromDate(now),
+        'updatedAt': FieldValue.serverTimestamp(),
       });
     });
   }

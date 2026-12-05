@@ -153,31 +153,33 @@ class TenantInvitation {
       ownerId: ownerId ?? this.ownerId,
       tenantId: identical(tenantId, _unset)
           ? this.tenantId
-          : tenantId as String?,
+          : (tenantId is String ? tenantId : null),
       propertyId: propertyId ?? this.propertyId,
       unitId: unitId ?? this.unitId,
-      phone: identical(phone, _unset) ? this.phone : phone as String?,
+      phone: identical(phone, _unset)
+          ? this.phone
+          : (phone is String ? phone : null),
       targetName: identical(targetName, _unset)
           ? this.targetName
-          : targetName as String?,
+          : (targetName is String ? targetName : null),
       targetEmail: identical(targetEmail, _unset)
           ? this.targetEmail
-          : targetEmail as String?,
+          : (targetEmail is String ? targetEmail : null),
       targetGrihoId: identical(targetGrihoId, _unset)
           ? this.targetGrihoId
-          : targetGrihoId as String?,
+          : (targetGrihoId is String ? targetGrihoId : null),
       propertyName: identical(propertyName, _unset)
           ? this.propertyName
-          : propertyName as String?,
+          : (propertyName is String ? propertyName : null),
       propertyCode: identical(propertyCode, _unset)
           ? this.propertyCode
-          : propertyCode as String?,
+          : (propertyCode is String ? propertyCode : null),
       unitNumber: identical(unitNumber, _unset)
           ? this.unitNumber
-          : unitNumber as String?,
+          : (unitNumber is String ? unitNumber : null),
       unitName: identical(unitName, _unset)
           ? this.unitName
-          : unitName as String?,
+          : (unitName is String ? unitName : null),
       rentAmount: rentAmount ?? this.rentAmount,
       status: status ?? this.status,
       token: token ?? this.token,
@@ -185,16 +187,16 @@ class TenantInvitation {
       expiresAt: expiresAt ?? this.expiresAt,
       acceptedAt: identical(acceptedAt, _unset)
           ? this.acceptedAt
-          : acceptedAt as DateTime?,
+          : (acceptedAt is DateTime ? acceptedAt : null),
       rejectedAt: identical(rejectedAt, _unset)
           ? this.rejectedAt
-          : rejectedAt as DateTime?,
+          : (rejectedAt is DateTime ? rejectedAt : null),
       cancelledAt: identical(cancelledAt, _unset)
           ? this.cancelledAt
-          : cancelledAt as DateTime?,
+          : (cancelledAt is DateTime ? cancelledAt : null),
       updatedAt: identical(updatedAt, _unset)
           ? this.updatedAt
-          : updatedAt as DateTime?,
+          : (updatedAt is DateTime ? updatedAt : null),
     );
   }
 

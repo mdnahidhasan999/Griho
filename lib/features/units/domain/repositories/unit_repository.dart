@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../entities/create_unit_request.dart';
 import '../entities/unit.dart';
 

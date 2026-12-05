@@ -84,7 +84,11 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
   }
 
   String? _getValidatedPhone() {
-    final cleanPhone = PhoneNumberUtils.clean(_phoneNumber);
+    final trimmed = _phoneNumber.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    final cleanPhone = PhoneNumberUtils.clean(trimmed);
     if (!PhoneNumberUtils.isValid(cleanPhone)) {
       return null;
     }
@@ -253,6 +257,9 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
   }
 
   Future<void> _createTenant() async {
+    if (_isCreatingInvitation || ref.read(tenantControllerProvider).isLoading) {
+      return;
+    }
     FocusScope.of(context).unfocus();
 
     final existingTenant = _createdTenant;
@@ -304,18 +311,17 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
       return;
     }
 
+    final normalizedEmail = _emailController.text.trim().toLowerCase();
+    final normalizedNid = _nidController.text.trim();
+
     final request = CreateTenantRequest(
       userId: _searchResult?.userId,
       propertyId: property.id,
       unitId: unit.id,
       name: _nameController.text.trim(),
       phone: phone,
-      email: _emailController.text.trim().isEmpty
-          ? null
-          : _emailController.text.trim(),
-      nidNumber: _nidController.text.trim().isEmpty
-          ? null
-          : _nidController.text.trim(),
+      email: normalizedEmail.isEmpty ? null : normalizedEmail,
+      nidNumber: normalizedNid.isEmpty ? null : normalizedNid,
     );
 
     final tenant = await ref
@@ -357,7 +363,7 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
       barrierDismissible: false,
       builder: (_) => _InvitationConfirmationDialog(
         tenant: tenant,
-        initialEmail: _searchResult?.email,
+        initialEmail: _searchResult?.email ?? tenant.email,
         initialGrihoId: _searchResult?.publicId,
       ),
     );
@@ -436,6 +442,7 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
       barrierDismissible: false,
       builder: (dialogContext) {
         final theme = Theme.of(dialogContext);
+        final isDark = theme.brightness == Brightness.dark;
 
         return AlertDialog(
           title: const Text('Invitation Ready'),
@@ -459,19 +466,25 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                const Text(
+                Text(
                   'The tenancy invitation has been generated successfully. Share this link with the tenant to finalize their onboarding.',
                   textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    height: 1.4,
+                  ),
                 ),
                 const SizedBox(height: 18),
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerHighest.withValues(
-                      alpha: 0.5,
+                    color: isDark
+                        ? GrihoColors.emerald.withValues(alpha: 0.14)
+                        : GrihoColors.mintWhisper,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: GrihoColors.emerald.withValues(alpha: 0.4),
                     ),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: theme.colorScheme.outlineVariant),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -486,7 +499,7 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
                         '৳ ${formatTenantAmount(rentAmount)}',
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w900,
-                          color: theme.colorScheme.primary,
+                          color: GrihoColors.emerald,
                         ),
                       ),
                     ],
@@ -501,10 +514,13 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
                 ),
                 const SizedBox(height: 8),
                 Container(
+                  width: double.infinity,
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(10),
+                    color: theme.colorScheme.surfaceContainerHighest.withValues(
+                      alpha: 0.45,
+                    ),
+                    borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: theme.colorScheme.outlineVariant),
                   ),
                   child: SelectableText(
@@ -551,6 +567,7 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
     final theme = Theme.of(context);
     final propertiesAsync = ref.watch(currentOwnerPropertiesProvider);
     final tenantState = ref.watch(tenantControllerProvider);
+    final isBusy = tenantState.isLoading || _isCreatingInvitation;
     final selectedPropertyId = _selectedProperty?.id;
 
     final unitsAsync = selectedPropertyId == null
@@ -592,52 +609,86 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
             }
 
             return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
               child: Form(
                 key: _formKey,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Hero Header Card (Deep Teal + Emerald + Soft Mint)
                     Container(
-                      padding: const EdgeInsets.all(18),
                       decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: theme.colorScheme.outlineVariant,
+                        borderRadius: BorderRadius.circular(20),
+                        gradient: const LinearGradient(
+                          colors: [GrihoColors.deepTeal, Color(0xFF064C50)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
                         ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: GrihoColors.deepTeal.withValues(alpha: 0.2),
+                            blurRadius: 14,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
                       ),
-                      child: Row(
+                      clipBehavior: Clip.antiAlias,
+                      child: Stack(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primaryContainer,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Icon(
-                              Iconsax.user_add,
-                              size: 24,
-                              color: theme.colorScheme.onPrimaryContainer,
+                          Positioned(
+                            right: -20,
+                            top: -20,
+                            child: Container(
+                              width: 100,
+                              height: 100,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: GrihoColors.emerald.withValues(
+                                  alpha: 0.22,
+                                ),
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                          Padding(
+                            padding: const EdgeInsets.all(18),
+                            child: Row(
                               children: [
-                                Text(
-                                  'Register New Resident',
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w800,
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: const Icon(
+                                    Iconsax.user_add,
+                                    size: 24,
+                                    color: GrihoColors.softMint,
                                   ),
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Assign a tenant to a vacant unit and dispatch an official tenancy invitation.',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                    height: 1.35,
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Register New Resident',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        'Assign a tenant to a vacant unit and send an official tenancy invitation.',
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: GrihoColors.mintWhisper,
+                                              height: 1.35,
+                                            ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
@@ -647,6 +698,8 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
                       ),
                     ),
                     const SizedBox(height: 18),
+
+                    // 1. Allocation & Vacant Unit
                     GrihoSectionCard(
                       title: '1. Allocation & Vacant Unit',
                       subtitle:
@@ -708,9 +761,11 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
                               );
                             }
 
-                            final vacantUnits = units
-                                .where((u) => u.status == UnitStatus.available)
-                                .toList();
+                            final vacantUnits = List<Unit>.unmodifiable(
+                              units.where(
+                                (u) => u.status == UnitStatus.available,
+                              ),
+                            );
                             final occupiedCount =
                                 units.length - vacantUnits.length;
 
@@ -784,29 +839,40 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
                                       ? 'Please select a vacant unit.'
                                       : null,
                                 ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    const Icon(
-                                      Iconsax.tick_circle,
-                                      size: 14,
-                                      color: GrihoColors.emerald,
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: GrihoColors.emerald.withValues(
+                                      alpha: 0.1,
                                     ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        '${vacantUnits.length} vacant unit(s) available'
-                                        '${occupiedCount > 0 ? " • $occupiedCount occupied hidden" : ""}',
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color: theme
-                                                  .colorScheme
-                                                  .onSurfaceVariant,
-                                              fontWeight: FontWeight.w600,
-                                            ),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Iconsax.tick_circle,
+                                        size: 14,
+                                        color: GrihoColors.emerald,
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          '${vacantUnits.length} vacant unit(s) available'
+                                          '${occupiedCount > 0 ? " • $occupiedCount occupied hidden" : ""}',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: GrihoColors.emerald,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ],
                             );
@@ -815,27 +881,34 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
                       ],
                     ),
                     const SizedBox(height: 18),
+
+                    // 2. Griho Account Lookup
                     GrihoSectionCard(
                       title: '2. Griho Account Lookup',
-                      subtitle: 'Find existing members by Griho ID or phone',
+                      subtitle:
+                          'Optional • Auto-fill from an existing Griho member',
                       icon: Iconsax.search_normal_1,
                       children: [
-                        SegmentedButton<_TenantSearchType>(
-                          segments: const [
-                            ButtonSegment(
-                              value: _TenantSearchType.grihoId,
-                              label: Text('Griho ID'),
-                              icon: Icon(Iconsax.personalcard, size: 17),
-                            ),
-                            ButtonSegment(
-                              value: _TenantSearchType.phone,
-                              label: Text('Phone'),
-                              icon: Icon(Iconsax.call, size: 17),
-                            ),
-                          ],
-                          selected: {_searchType},
-                          onSelectionChanged: (selection) =>
-                              _changeSearchType(selection.first),
+                        SizedBox(
+                          width: double.infinity,
+                          child: SegmentedButton<_TenantSearchType>(
+                            showSelectedIcon: false,
+                            segments: const [
+                              ButtonSegment(
+                                value: _TenantSearchType.grihoId,
+                                label: Text('Griho ID'),
+                                icon: Icon(Iconsax.personalcard, size: 17),
+                              ),
+                              ButtonSegment(
+                                value: _TenantSearchType.phone,
+                                label: Text('Phone'),
+                                icon: Icon(Iconsax.call, size: 17),
+                              ),
+                            ],
+                            selected: {_searchType},
+                            onSelectionChanged: (selection) =>
+                                _changeSearchType(selection.first),
+                          ),
                         ),
                         const SizedBox(height: 14),
                         if (_searchType == _TenantSearchType.grihoId)
@@ -844,29 +917,34 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
                             textCapitalization: TextCapitalization.characters,
                             decoration: InputDecoration(
                               labelText: 'Griho Public ID',
-                              hintText: 'e.g. GR-98213',
+                              hintText: 'e.g. GRI-98213',
                               prefixIcon: const Icon(
                                 Iconsax.finger_scan,
                                 color: GrihoColors.emerald,
                                 size: 20,
                               ),
-                              suffixIcon: IconButton(
-                                tooltip: 'Search',
-                                icon: _isSearching
-                                    ? const SizedBox(
-                                        height: 18,
-                                        width: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
+                              suffixIcon: Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: IconButton(
+                                  tooltip: 'Search',
+                                  icon: _isSearching
+                                      ? const SizedBox(
+                                          height: 18,
+                                          width: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: GrihoColors.emerald,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Iconsax.search_normal_1,
+                                          size: 19,
+                                          color: GrihoColors.emerald,
                                         ),
-                                      )
-                                    : const Icon(
-                                        Iconsax.search_normal_1,
-                                        size: 19,
-                                      ),
-                                onPressed: _isSearching
-                                    ? null
-                                    : _searchRegisteredUser,
+                                  onPressed: _isSearching
+                                      ? null
+                                      : _searchRegisteredUser,
+                                ),
                               ),
                             ),
                             onChanged: _onGrihoIdChanged,
@@ -891,6 +969,7 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
                                       width: 16,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
+                                        color: GrihoColors.emerald,
                                       ),
                                     )
                                   : const Icon(
@@ -929,6 +1008,8 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
                       ],
                     ),
                     const SizedBox(height: 18),
+
+                    // 3. Personal Information
                     GrihoSectionCard(
                       title: '3. Personal Information',
                       subtitle: 'Contact and identification details',
@@ -986,8 +1067,8 @@ class _AddTenantScreenState extends ConsumerState<AddTenantScreen> {
                       icon: _createdTenant != null
                           ? Iconsax.refresh
                           : Iconsax.user_add,
-                      isLoading: tenantState.isLoading || _isCreatingInvitation,
-                      onPressed: _createTenant,
+                      isLoading: isBusy,
+                      onPressed: isBusy ? null : _createTenant,
                     ),
                   ],
                 ),
@@ -1023,14 +1104,22 @@ class _InvitationConfirmationDialogState
   final _emailController = TextEditingController();
   final _grihoIdController = TextEditingController();
 
-  _InviteMethod _selectedMethod = _InviteMethod.phone;
+  late _InviteMethod _selectedMethod;
   bool _isSubmitting = false;
 
   @override
   void initState() {
     super.initState();
-    _emailController.text = widget.initialEmail?.trim() ?? '';
-    _grihoIdController.text = widget.initialGrihoId?.trim().toUpperCase() ?? '';
+    final grihoId = widget.initialGrihoId?.trim().toUpperCase() ?? '';
+    final email = widget.initialEmail?.trim() ?? '';
+
+    _emailController.text = email;
+    _grihoIdController.text = grihoId;
+
+    // Default to Griho ID if matched from lookup, otherwise Phone.
+    _selectedMethod = grihoId.isNotEmpty
+        ? _InviteMethod.grihoId
+        : _InviteMethod.phone;
   }
 
   @override
@@ -1099,48 +1188,56 @@ class _InvitationConfirmationDialogState
                 ),
               ),
               const SizedBox(height: 16),
-              SegmentedButton<_InviteMethod>(
-                segments: const [
-                  ButtonSegment(
-                    value: _InviteMethod.phone,
-                    label: Text('Phone'),
-                    icon: Icon(Iconsax.call, size: 16),
-                  ),
-                  ButtonSegment(
-                    value: _InviteMethod.email,
-                    label: Text('Email'),
-                    icon: Icon(Iconsax.sms, size: 16),
-                  ),
-                  ButtonSegment(
-                    value: _InviteMethod.grihoId,
-                    label: Text('ID'),
-                    icon: Icon(Iconsax.personalcard, size: 16),
-                  ),
-                ],
-                selected: {_selectedMethod},
-                onSelectionChanged: (selection) =>
-                    setState(() => _selectedMethod = selection.first),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<_InviteMethod>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: _InviteMethod.phone,
+                      label: Text('Phone'),
+                      icon: Icon(Iconsax.call, size: 15),
+                    ),
+                    ButtonSegment(
+                      value: _InviteMethod.email,
+                      label: Text('Email'),
+                      icon: Icon(Iconsax.sms, size: 15),
+                    ),
+                    ButtonSegment(
+                      value: _InviteMethod.grihoId,
+                      label: Text('ID'),
+                      icon: Icon(Iconsax.personalcard, size: 15),
+                    ),
+                  ],
+                  selected: {_selectedMethod},
+                  onSelectionChanged: (selection) =>
+                      setState(() => _selectedMethod = selection.first),
+                ),
               ),
               const SizedBox(height: 16),
               if (_selectedMethod == _InviteMethod.phone)
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(13),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.surfaceContainerHighest.withValues(
-                      alpha: 0.5,
+                      alpha: 0.45,
                     ),
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: theme.colorScheme.outlineVariant),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Iconsax.call, size: 18),
-                      const SizedBox(width: 8),
+                      const Icon(
+                        Iconsax.call,
+                        size: 18,
+                        color: GrihoColors.emerald,
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           widget.tenant.phone,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
                     ],
@@ -1177,7 +1274,13 @@ class _InvitationConfirmationDialogState
                 ],
                 decoration: const InputDecoration(
                   labelText: 'Initial Monthly Rent',
+                  hintText: '0.00',
                   prefixText: '৳ ',
+                  prefixIcon: Icon(
+                    Iconsax.money_2,
+                    color: GrihoColors.emerald,
+                    size: 19,
+                  ),
                 ),
                 validator: (value) {
                   final amount = double.tryParse(value?.trim() ?? '');
@@ -1252,7 +1355,7 @@ class _TenantSearchResultCard extends StatelessWidget {
                     const SizedBox(width: 6),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
+                        horizontal: 7,
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
@@ -1260,7 +1363,7 @@ class _TenantSearchResultCard extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: const Text(
-                        'Verified Member',
+                        'Verified',
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 10,
@@ -1272,7 +1375,7 @@ class _TenantSearchResultCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Griho ID: ${result.publicId} • ${result.phone}',
+                  '${result.publicId} • ${result.phone}',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -1308,7 +1411,7 @@ class _UserNotFoundView extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Iconsax.info_circle, size: 18, color: theme.colorScheme.primary),
+          const Icon(Iconsax.info_circle, size: 18, color: GrihoColors.emerald),
           const SizedBox(width: 10),
           Expanded(
             child: Text(

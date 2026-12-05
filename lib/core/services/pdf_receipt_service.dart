@@ -138,7 +138,7 @@ class PdfReceiptService {
         footer: (context) => _buildFooter(
           context,
           leftText:
-          'Computer-generated receipt via Griho • No signature required.',
+              'Computer-generated receipt via Griho • No signature required.',
         ),
         build: (context) => [
           _buildTopBanner(
@@ -157,7 +157,7 @@ class PdfReceiptService {
               ),
               pw.Text(
                 'Method: ${data.paymentMethod.toUpperCase()}'
-                    '${(data.referenceNumber != null && data.referenceNumber!.trim().isNotEmpty) ? '  |  Ref: ${data.referenceNumber!.trim()}' : ''}',
+                '${(data.referenceNumber != null && data.referenceNumber!.trim().isNotEmpty) ? '  |  Ref: ${data.referenceNumber!.trim()}' : ''}',
                 style: const pw.TextStyle(
                   fontSize: 9.5,
                   fontWeight: pw.FontWeight.bold,
@@ -723,10 +723,10 @@ class PdfReceiptService {
   }
 
   static pw.Widget _cell(
-      String text, {
-        bool isHeader = false,
-        pw.TextAlign align = pw.TextAlign.left,
-      }) {
+    String text, {
+    bool isHeader = false,
+    pw.TextAlign align = pw.TextAlign.left,
+  }) {
     return pw.Padding(
       padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       child: pw.Text(
@@ -742,11 +742,11 @@ class PdfReceiptService {
   }
 
   static pw.Widget _totalRow(
-      String label,
-      String value, {
-        bool bold = false,
-        PdfColor? valueColor,
-      }) {
+    String label,
+    String value, {
+    bool bold = false,
+    PdfColor? valueColor,
+  }) {
     return pw.Row(
       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
       children: [
@@ -787,9 +787,9 @@ class PdfReceiptService {
   }
 
   static pw.Widget _buildFooter(
-      pw.Context context, {
-        required String leftText,
-      }) {
+    pw.Context context, {
+    required String leftText,
+  }) {
     return pw.Container(
       margin: const pw.EdgeInsets.only(top: 14),
       padding: const pw.EdgeInsets.only(top: 8),

@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 enum BillingChargeType {
   water,
   gas,
@@ -71,13 +72,24 @@ class BillingRule {
     required this.updatedAt,
   });
 
-  /// Checks whether this rule is active and eligible for the given billing month.
+  /// Checks whether this rule is eligible for the given billing month.
   ///
   /// - Fixed rules continue every month from [effectiveFrom] until [effectiveTo] (if set).
   /// - Variable rules without [effectiveTo] apply strictly to their [effectiveFrom] month,
   ///   so in the following month the Fixed rule automatically becomes effective again.
-  bool isEffectiveForMonth(DateTime date) {
-    if (!isActive) {
+  /// - Set [includeSupersededFixed] to `true` when resolving historical periods
+  ///   where an older fixed rule was closed (`isActive == false`, `effectiveTo != null`).
+  bool isEffectiveForMonth(
+    DateTime date, {
+    bool includeSupersededFixed = false,
+  }) {
+    final bool isSupersededFixed =
+        includeSupersededFixed &&
+        !isActive &&
+        valueType == BillingValueType.fixed &&
+        effectiveTo != null;
+
+    if (!isActive && !isSupersededFixed) {
       return false;
     }
 
@@ -103,7 +115,9 @@ class BillingRule {
 
   /// Creates an immutable snapshot map to store inside generated monthly bills.
   Map<String, dynamic> toImmutableSnapshot() {
-    return {
+    final normalizedTitle = title?.trim();
+
+    return Map<String, dynamic>.unmodifiable({
       'ruleId': id,
       'ownerId': ownerId,
       'propertyId': propertyId,
@@ -112,10 +126,12 @@ class BillingRule {
       'chargeType': chargeType.name,
       'valueType': valueType.name,
       'amount': amount,
-      'title': title,
+      'title': normalizedTitle == null || normalizedTitle.isEmpty
+          ? null
+          : normalizedTitle,
       'effectiveFrom': effectiveFrom.toIso8601String(),
       'effectiveTo': effectiveTo?.toIso8601String(),
-    };
+    });
   }
 
   BillingRule copyWith({
@@ -152,5 +168,60 @@ class BillingRule {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+
+    return other is BillingRule &&
+        other.id == id &&
+        other.ownerId == ownerId &&
+        other.propertyId == propertyId &&
+        other.scopeType == scopeType &&
+        other.scopeId == scopeId &&
+        other.chargeType == chargeType &&
+        other.valueType == valueType &&
+        other.amount == amount &&
+        other.title == title &&
+        other.effectiveFrom == effectiveFrom &&
+        other.effectiveTo == effectiveTo &&
+        other.isActive == isActive &&
+        other.createdAt == createdAt &&
+        other.updatedAt == updatedAt;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    ownerId,
+    propertyId,
+    scopeType,
+    scopeId,
+    chargeType,
+    valueType,
+    amount,
+    title,
+    effectiveFrom,
+    effectiveTo,
+    isActive,
+    createdAt,
+    updatedAt,
+  );
+
+  @override
+  String toString() {
+    return 'BillingRule('
+        'id: $id, '
+        'propertyId: $propertyId, '
+        'scopeType: ${scopeType.name}, '
+        'scopeId: $scopeId, '
+        'chargeType: ${chargeType.name}, '
+        'valueType: ${valueType.name}, '
+        'amount: $amount, '
+        'effectiveFrom: ${effectiveFrom.toIso8601String()}, '
+        'effectiveTo: ${effectiveTo?.toIso8601String()}, '
+        'isActive: $isActive'
+        ')';
   }
 }

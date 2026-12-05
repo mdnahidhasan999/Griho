@@ -28,6 +28,53 @@ const List<String> _occupations = [
   'Other',
 ];
 
+class _PhotoSlot {
+  _PhotoSlot({required this.initialUrl, this.existingUrl, this.existingBytes});
+
+  final String? initialUrl;
+  String? existingUrl;
+  Uint8List? existingBytes;
+  File? pendingFile;
+  Uint8List? pendingBytes;
+
+  bool get hasNewUpload => pendingFile != null || pendingBytes != null;
+
+  bool get hasEffectiveChange {
+    if (hasNewUpload) return true;
+    return existingUrl != initialUrl;
+  }
+
+  ImageProvider? get imageProvider {
+    if (pendingFile != null) return FileImage(pendingFile!);
+    if (pendingBytes != null) return MemoryImage(pendingBytes!);
+    if (existingBytes != null) return MemoryImage(existingBytes!);
+    final url = existingUrl;
+    if (url != null && url.startsWith('http')) return NetworkImage(url);
+    return null;
+  }
+
+  void setPendingFile(File file) {
+    pendingFile = file;
+    pendingBytes = null;
+    existingUrl = null;
+    existingBytes = null;
+  }
+
+  void setPendingBytes(Uint8List bytes) {
+    pendingBytes = bytes;
+    pendingFile = null;
+    existingUrl = null;
+    existingBytes = null;
+  }
+
+  void clear() {
+    pendingFile = null;
+    pendingBytes = null;
+    existingUrl = null;
+    existingBytes = null;
+  }
+}
+
 class EditProfileScreen extends ConsumerStatefulWidget {
   final AppUser user;
 
@@ -50,50 +97,48 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   String? _gender;
   String? _maritalStatus;
 
-  // Avatar state
-  String? _photoUrl;
-  String? _initialPhotoUrl;
-  File? _pendingPhotoFile;
-  Uint8List? _photoBytes;
-  bool _photoChanged = false;
-
-  // NID Front state
-  String? _nidFrontUrl;
-  String? _initialNidFrontUrl;
-  File? _pendingNidFrontFile;
-  Uint8List? _nidFrontBytes;
-  bool _nidFrontChanged = false;
-
-  // NID Back state
-  String? _nidBackUrl;
-  String? _initialNidBackUrl;
-  File? _pendingNidBackFile;
-  Uint8List? _nidBackBytes;
-  bool _nidBackChanged = false;
+  late final _PhotoSlot _avatarSlot;
+  late final _PhotoSlot _nidFrontSlot;
+  late final _PhotoSlot _nidBackSlot;
 
   bool _isSaving = false;
-  bool _isProcessingPhoto = false;
+  _PhotoTarget? _processingTarget;
+
+  bool get _isProcessingPhoto => _processingTarget != null;
 
   @override
   void initState() {
     super.initState();
-    _nameController = TextEditingController(text: widget.user.name);
-    _nidController = TextEditingController(text: widget.user.nidNumber ?? '');
+    _nameController = TextEditingController(text: widget.user.name.trim());
+    _nidController = TextEditingController(
+      text: widget.user.nidNumber?.trim() ?? '',
+    );
 
     _dateOfBirth = widget.user.dateOfBirth;
-    _occupation = widget.user.occupation;
-    _gender = widget.user.gender;
-    _maritalStatus = widget.user.maritalStatus;
+    _occupation = _normalizeOptional(widget.user.occupation);
+    _gender = _normalizeOptional(widget.user.gender);
+    _maritalStatus = _normalizeOptional(widget.user.maritalStatus);
 
-    _photoUrl = widget.user.photoUrl;
-    _initialPhotoUrl = widget.user.photoUrl;
-    _photoBytes = _decodeDataUrl(_photoUrl);
+    final initialPhotoUrl = _normalizeOptional(widget.user.photoUrl);
+    _avatarSlot = _PhotoSlot(
+      initialUrl: initialPhotoUrl,
+      existingUrl: initialPhotoUrl,
+      existingBytes: _decodeDataUrl(initialPhotoUrl),
+    );
 
-    _nidFrontUrl = widget.user.nidFrontUrl;
-    _initialNidFrontUrl = widget.user.nidFrontUrl;
+    final initialNidFrontUrl = _normalizeOptional(widget.user.nidFrontUrl);
+    _nidFrontSlot = _PhotoSlot(
+      initialUrl: initialNidFrontUrl,
+      existingUrl: initialNidFrontUrl,
+      existingBytes: _decodeDataUrl(initialNidFrontUrl),
+    );
 
-    _nidBackUrl = widget.user.nidBackUrl;
-    _initialNidBackUrl = widget.user.nidBackUrl;
+    final initialNidBackUrl = _normalizeOptional(widget.user.nidBackUrl);
+    _nidBackSlot = _PhotoSlot(
+      initialUrl: initialNidBackUrl,
+      existingUrl: initialNidBackUrl,
+      existingBytes: _decodeDataUrl(initialNidBackUrl),
+    );
   }
 
   @override
@@ -103,45 +148,33 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     super.dispose();
   }
 
+  String? _normalizeOptional(String? value) {
+    final trimmed = value?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    return trimmed;
+  }
+
   Uint8List? _decodeDataUrl(String? value) {
     if (value == null || !value.startsWith('data:image')) {
       return null;
     }
+    final commaIndex = value.indexOf(',');
+    if (commaIndex == -1) return null;
     try {
-      return base64Decode(value.substring(value.indexOf(',') + 1));
+      return base64Decode(value.substring(commaIndex + 1));
     } catch (_) {
       return null;
     }
   }
 
-  ImageProvider? _buildImageProvider({
-    File? file,
-    Uint8List? bytes,
-    String? url,
-  }) {
-    if (file != null) return FileImage(file);
-    if (bytes != null) return MemoryImage(bytes);
-    if (url != null && url.startsWith('http')) return NetworkImage(url);
-    return null;
-  }
-
-  ImageProvider? _providerForTarget(_PhotoTarget target) => switch (target) {
-    _PhotoTarget.avatar => _buildImageProvider(
-      file: _pendingPhotoFile,
-      bytes: _photoBytes,
-      url: _photoUrl,
-    ),
-    _PhotoTarget.nidFront => _buildImageProvider(
-      file: _pendingNidFrontFile,
-      bytes: _nidFrontBytes,
-      url: _nidFrontUrl,
-    ),
-    _PhotoTarget.nidBack => _buildImageProvider(
-      file: _pendingNidBackFile,
-      bytes: _nidBackBytes,
-      url: _nidBackUrl,
-    ),
+  _PhotoSlot _slotForTarget(_PhotoTarget target) => switch (target) {
+    _PhotoTarget.avatar => _avatarSlot,
+    _PhotoTarget.nidFront => _nidFrontSlot,
+    _PhotoTarget.nidBack => _nidBackSlot,
   };
+
+  ImageProvider? _providerForTarget(_PhotoTarget target) =>
+      _slotForTarget(target).imageProvider;
 
   String _titleForTarget(_PhotoTarget target) => switch (target) {
     _PhotoTarget.avatar => 'Profile Photo',
@@ -149,18 +182,68 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     _PhotoTarget.nidBack => 'NID Back Side',
   };
 
+  bool get _hasUnsavedChanges {
+    final name = _nameController.text.trim();
+    final nid = _nidController.text.trim();
+
+    return _avatarSlot.hasEffectiveChange ||
+        _nidFrontSlot.hasEffectiveChange ||
+        _nidBackSlot.hasEffectiveChange ||
+        name != widget.user.name.trim() ||
+        nid != (widget.user.nidNumber?.trim() ?? '') ||
+        !_sameDate(_dateOfBirth, widget.user.dateOfBirth) ||
+        _occupation != _normalizeOptional(widget.user.occupation) ||
+        _gender != _normalizeOptional(widget.user.gender) ||
+        _maritalStatus != _normalizeOptional(widget.user.maritalStatus);
+  }
+
+  List<String> get _effectiveOccupations {
+    if (_occupation != null && !_occupations.contains(_occupation)) {
+      return [_occupation!, ..._occupations];
+    }
+    return _occupations;
+  }
+
+  Future<bool> _confirmDiscardChanges() async {
+    final shouldDiscard = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Discard changes?'),
+        content: const Text(
+          'You have unsaved profile changes. Are you sure you want to leave?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep editing'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
+    );
+    return shouldDiscard ?? false;
+  }
+
   Future<void> _pickDateOfBirth() async {
     if (_isSaving) return;
     FocusScope.of(context).unfocus();
 
     final now = DateTime.now();
-    final initial = _dateOfBirth ?? DateTime(now.year - 25, now.month, now.day);
+    final today = DateTime(now.year, now.month, now.day);
+    final firstDate = DateTime(1920);
+    var initial =
+        _dateOfBirth ?? DateTime(today.year - 25, today.month, today.day);
+    if (initial.isBefore(firstDate)) initial = firstDate;
+    if (initial.isAfter(today)) initial = today;
 
     final picked = await showDatePicker(
       context: context,
-      initialDate: initial.isAfter(now) ? now : initial,
-      firstDate: DateTime(1920),
-      lastDate: now,
+      initialDate: initial,
+      firstDate: firstDate,
+      lastDate: today,
       helpText: 'Select Date of Birth',
     );
 
@@ -216,7 +299,15 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                   minScale: 1,
                   maxScale: 4,
                   child: Center(
-                    child: Image(image: provider, fit: BoxFit.contain),
+                    child: Image(
+                      image: provider,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) => const Icon(
+                        Icons.broken_image_outlined,
+                        color: Colors.white70,
+                        size: 48,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -275,23 +366,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                   onTap: () {
                     Navigator.of(sheetContext).pop();
                     setState(() {
-                      switch (target) {
-                        case _PhotoTarget.avatar:
-                          _photoUrl = null;
-                          _photoBytes = null;
-                          _pendingPhotoFile = null;
-                          _photoChanged = true;
-                        case _PhotoTarget.nidFront:
-                          _nidFrontUrl = null;
-                          _nidFrontBytes = null;
-                          _pendingNidFrontFile = null;
-                          _nidFrontChanged = true;
-                        case _PhotoTarget.nidBack:
-                          _nidBackUrl = null;
-                          _nidBackBytes = null;
-                          _pendingNidBackFile = null;
-                          _nidBackChanged = true;
-                      }
+                      _slotForTarget(target).clear();
                     });
                   },
                 ),
@@ -305,7 +380,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   Future<void> _pickPhoto(_PhotoTarget target, ImageSource source) async {
     if (_isSaving || _isProcessingPhoto) return;
 
-    setState(() => _isProcessingPhoto = true);
+    setState(() => _processingTarget = target);
 
     try {
       final isAvatar = target == _PhotoTarget.avatar;
@@ -323,39 +398,13 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
         final bytes = await picked.readAsBytes();
         if (!mounted) return;
         setState(() {
-          switch (target) {
-            case _PhotoTarget.avatar:
-              _photoBytes = bytes;
-              _pendingPhotoFile = null;
-              _photoChanged = true;
-            case _PhotoTarget.nidFront:
-              _nidFrontBytes = bytes;
-              _pendingNidFrontFile = null;
-              _nidFrontChanged = true;
-            case _PhotoTarget.nidBack:
-              _nidBackBytes = bytes;
-              _pendingNidBackFile = null;
-              _nidBackChanged = true;
-          }
+          _slotForTarget(target).setPendingBytes(bytes);
         });
       } else {
         final file = File(picked.path);
         if (!mounted) return;
         setState(() {
-          switch (target) {
-            case _PhotoTarget.avatar:
-              _pendingPhotoFile = file;
-              _photoBytes = null;
-              _photoChanged = true;
-            case _PhotoTarget.nidFront:
-              _pendingNidFrontFile = file;
-              _nidFrontBytes = null;
-              _nidFrontChanged = true;
-            case _PhotoTarget.nidBack:
-              _pendingNidBackFile = file;
-              _nidBackBytes = null;
-              _nidBackChanged = true;
-          }
+          _slotForTarget(target).setPendingFile(file);
         });
       }
     } catch (error) {
@@ -363,19 +412,16 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
       GrihoFeedback.showError(context, _cleanErrorMessage(error));
     } finally {
       if (mounted) {
-        setState(() => _isProcessingPhoto = false);
+        setState(() => _processingTarget = null);
       }
     }
   }
 
-  Future<String?> _uploadNidImage({
+  Future<String> _uploadNidImage({
     required String side,
     File? file,
     Uint8List? bytes,
-    String? currentUrl,
   }) async {
-    if (file == null && bytes == null) return currentUrl;
-
     final fileName = 'nid_${side}_${DateTime.now().millisecondsSinceEpoch}.jpg';
     final storageRef = FirebaseStorage.instance.ref().child(
       'users/${widget.user.uid}/nid/$fileName',
@@ -387,6 +433,15 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
         : await storageRef.putData(bytes!, metadata);
 
     return snap.ref.getDownloadURL();
+  }
+
+  Future<void> _safeDeleteStorageUrl(String? url) async {
+    if (url == null || !url.contains('firebasestorage')) return;
+    try {
+      await _storageService.deleteFileByUrl(url);
+    } catch (_) {
+      // Best-effort storage cleanup; never fail a completed profile save.
+    }
   }
 
   bool _sameDate(DateTime? a, DateTime? b) {
@@ -401,70 +456,63 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
 
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    final name = _nameController.text.trim();
-    final nid = _nidController.text.trim();
-
-    // Skip Firestore write if nothing actually changed.
-    final unchanged =
-        !_photoChanged &&
-        !_nidFrontChanged &&
-        !_nidBackChanged &&
-        name == widget.user.name.trim() &&
-        nid == (widget.user.nidNumber?.trim() ?? '') &&
-        _sameDate(_dateOfBirth, widget.user.dateOfBirth) &&
-        _occupation == widget.user.occupation &&
-        _gender == widget.user.gender &&
-        _maritalStatus == widget.user.maritalStatus;
-
-    if (unchanged) {
+    if (!_hasUnsavedChanges) {
       GrihoFeedback.showInfo(context, 'No changes to save.');
       Navigator.of(context).pop();
       return;
     }
 
+    final name = _nameController.text.trim();
+    final nid = _nidController.text.trim();
+
     setState(() => _isSaving = true);
 
-    try {
-      var finalPhotoUrl = _photoUrl;
-      var finalNidFrontUrl = _nidFrontUrl;
-      var finalNidBackUrl = _nidBackUrl;
+    final uploadedUrls = <String>[];
 
-      if (!kIsWeb && _pendingPhotoFile != null) {
-        finalPhotoUrl = await _storageService.uploadUserProfilePhoto(
-          userId: widget.user.uid,
-          imageFile: _pendingPhotoFile!,
-        );
-      } else if (kIsWeb &&
-          _photoChanged &&
-          _photoBytes != null &&
-          !(_photoUrl?.startsWith('data:image') ?? false)) {
-        final fileName = 'avatar_${DateTime.now().millisecondsSinceEpoch}.jpg';
-        final storageRef = FirebaseStorage.instance.ref().child(
-          'users/${widget.user.uid}/profile/$fileName',
-        );
-        final snap = await storageRef.putData(
-          _photoBytes!,
-          SettableMetadata(contentType: 'image/jpeg'),
-        );
-        finalPhotoUrl = await snap.ref.getDownloadURL();
+    try {
+      var finalPhotoUrl = _avatarSlot.existingUrl;
+      var finalNidFrontUrl = _nidFrontSlot.existingUrl;
+      var finalNidBackUrl = _nidBackSlot.existingUrl;
+
+      if (_avatarSlot.hasNewUpload) {
+        if (!kIsWeb && _avatarSlot.pendingFile != null) {
+          finalPhotoUrl = await _storageService.uploadUserProfilePhoto(
+            userId: widget.user.uid,
+            imageFile: _avatarSlot.pendingFile!,
+          );
+        } else if (_avatarSlot.pendingBytes != null) {
+          final fileName =
+              'avatar_${DateTime.now().millisecondsSinceEpoch}.jpg';
+          final storageRef = FirebaseStorage.instance.ref().child(
+            'users/${widget.user.uid}/profile/$fileName',
+          );
+          final snap = await storageRef.putData(
+            _avatarSlot.pendingBytes!,
+            SettableMetadata(contentType: 'image/jpeg'),
+          );
+          finalPhotoUrl = await snap.ref.getDownloadURL();
+        }
+        if (finalPhotoUrl != null) {
+          uploadedUrls.add(finalPhotoUrl);
+        }
       }
 
-      if (_nidFrontChanged) {
+      if (_nidFrontSlot.hasNewUpload) {
         finalNidFrontUrl = await _uploadNidImage(
           side: 'front',
-          file: _pendingNidFrontFile,
-          bytes: _nidFrontBytes,
-          currentUrl: _nidFrontUrl,
+          file: _nidFrontSlot.pendingFile,
+          bytes: _nidFrontSlot.pendingBytes,
         );
+        uploadedUrls.add(finalNidFrontUrl);
       }
 
-      if (_nidBackChanged) {
+      if (_nidBackSlot.hasNewUpload) {
         finalNidBackUrl = await _uploadNidImage(
           side: 'back',
-          file: _pendingNidBackFile,
-          bytes: _nidBackBytes,
-          currentUrl: _nidBackUrl,
+          file: _nidBackSlot.pendingFile,
+          bytes: _nidBackSlot.pendingBytes,
         );
+        uploadedUrls.add(finalNidBackUrl);
       }
 
       final dataSource = ref.read(userProfileDataSourceProvider);
@@ -496,21 +544,15 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
             'updatedAt': FieldValue.serverTimestamp(),
           }, SetOptions(merge: true));
 
-      // Clean up replaced storage files.
-      if (_initialPhotoUrl != null &&
-          _initialPhotoUrl != finalPhotoUrl &&
-          _initialPhotoUrl!.contains('firebasestorage')) {
-        await _storageService.deleteFileByUrl(_initialPhotoUrl);
+      // Best-effort cleanup of replaced storage files.
+      if (_avatarSlot.initialUrl != finalPhotoUrl) {
+        await _safeDeleteStorageUrl(_avatarSlot.initialUrl);
       }
-      if (_initialNidFrontUrl != null &&
-          _initialNidFrontUrl != finalNidFrontUrl &&
-          _initialNidFrontUrl!.contains('firebasestorage')) {
-        await _storageService.deleteFileByUrl(_initialNidFrontUrl);
+      if (_nidFrontSlot.initialUrl != finalNidFrontUrl) {
+        await _safeDeleteStorageUrl(_nidFrontSlot.initialUrl);
       }
-      if (_initialNidBackUrl != null &&
-          _initialNidBackUrl != finalNidBackUrl &&
-          _initialNidBackUrl!.contains('firebasestorage')) {
-        await _storageService.deleteFileByUrl(_initialNidBackUrl);
+      if (_nidBackSlot.initialUrl != finalNidBackUrl) {
+        await _safeDeleteStorageUrl(_nidBackSlot.initialUrl);
       }
 
       ref.invalidate(currentUserProfileProvider);
@@ -520,6 +562,10 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
       GrihoFeedback.showSuccess(context, 'Profile updated successfully.');
       Navigator.of(context).pop();
     } catch (error) {
+      // Roll back newly uploaded files if saving fails.
+      for (final url in uploadedUrls) {
+        await _safeDeleteStorageUrl(url);
+      }
       if (!mounted) return;
       GrihoFeedback.showError(context, _cleanErrorMessage(error));
     } finally {
@@ -530,12 +576,25 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   }
 
   String _cleanErrorMessage(Object error) {
+    if (error is FirebaseException &&
+        error.message != null &&
+        error.message!.trim().isNotEmpty) {
+      return error.message!.trim();
+    }
     final message = error.toString();
-    return message.startsWith('Exception: ') ? message.substring(11) : message;
+    if (message.startsWith('Exception: ')) {
+      return message.substring(11);
+    }
+    if (message.startsWith('Bad state: ')) {
+      return message.substring(11);
+    }
+    return message;
   }
 
   void _copyToClipboard(String text, String label) {
-    Clipboard.setData(ClipboardData(text: text));
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    Clipboard.setData(ClipboardData(text: trimmed));
     GrihoFeedback.showSuccess(context, '$label copied to clipboard.');
   }
 
@@ -548,6 +607,12 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     _ => 'Griho User',
   };
 
+  String _initialLetter(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return 'U';
+    return String.fromCharCode(trimmed.runes.first).toUpperCase();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -555,347 +620,372 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     final avatarProvider = _providerForTarget(_PhotoTarget.avatar);
     final nidFrontProvider = _providerForTarget(_PhotoTarget.nidFront);
     final nidBackProvider = _providerForTarget(_PhotoTarget.nidBack);
+    final publicId = widget.user.publicId.trim();
 
-    return Scaffold(
-      backgroundColor: theme.colorScheme.surface,
-      appBar: AppBar(title: const Text('Personal Information')),
-      body: SafeArea(
-        child: Form(
-          key: _formKey,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
-            children: [
-              // Profile Avatar Header
-              Center(
-                child: Column(
-                  children: [
-                    Stack(
-                      children: [
-                        GestureDetector(
-                          onTap: () => _showPhotoOptions(_PhotoTarget.avatar),
-                          child: CircleAvatar(
-                            radius: 46,
-                            backgroundColor: theme.colorScheme.primaryContainer,
-                            backgroundImage: avatarProvider,
-                            child: _isProcessingPhoto
-                                ? const CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  )
-                                : avatarProvider == null
-                                ? Text(
-                                    _nameController.text.trim().isNotEmpty
-                                        ? _nameController.text
-                                              .trim()[0]
-                                              .toUpperCase()
-                                        : 'U',
-                                    style: TextStyle(
-                                      fontSize: 34,
-                                      fontWeight: FontWeight.w800,
-                                      color:
-                                          theme.colorScheme.onPrimaryContainer,
-                                    ),
-                                  )
-                                : null,
+    return PopScope(
+      canPop: !_isSaving && !_hasUnsavedChanges,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop || _isSaving) return;
+        final discard = await _confirmDiscardChanges();
+        if (discard && context.mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: theme.colorScheme.surface,
+        appBar: AppBar(title: const Text('Personal Information')),
+        body: SafeArea(
+          child: Form(
+            key: _formKey,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+              children: [
+                // Profile Avatar Header
+                Center(
+                  child: Column(
+                    children: [
+                      Stack(
+                        children: [
+                          GestureDetector(
+                            onTap: () => _showPhotoOptions(_PhotoTarget.avatar),
+                            child: CircleAvatar(
+                              radius: 46,
+                              backgroundColor:
+                                  theme.colorScheme.primaryContainer,
+                              backgroundImage: avatarProvider,
+                              onBackgroundImageError: avatarProvider != null
+                                  ? (error, stackTrace) {}
+                                  : null,
+                              child: _processingTarget == _PhotoTarget.avatar
+                                  ? const CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    )
+                                  : avatarProvider == null
+                                  ? ValueListenableBuilder<TextEditingValue>(
+                                      valueListenable: _nameController,
+                                      builder: (context, value, child) => Text(
+                                        _initialLetter(value.text),
+                                        style: TextStyle(
+                                          fontSize: 34,
+                                          fontWeight: FontWeight.w800,
+                                          color: theme
+                                              .colorScheme
+                                              .onPrimaryContainer,
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                            ),
                           ),
-                        ),
-                        Positioned(
-                          right: 0,
-                          bottom: 0,
-                          child: Material(
-                            color: theme.colorScheme.primary,
-                            shape: const CircleBorder(),
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () =>
-                                  _showPhotoOptions(_PhotoTarget.avatar),
-                              child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Icon(
-                                  Iconsax.camera,
-                                  size: 18,
-                                  color: theme.colorScheme.onPrimary,
+                          Positioned(
+                            right: 0,
+                            bottom: 0,
+                            child: Material(
+                              color: theme.colorScheme.primary,
+                              shape: const CircleBorder(),
+                              child: InkWell(
+                                customBorder: const CircleBorder(),
+                                onTap: () =>
+                                    _showPhotoOptions(_PhotoTarget.avatar),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(8),
+                                  child: Icon(
+                                    Iconsax.camera,
+                                    size: 18,
+                                    color: theme.colorScheme.onPrimary,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          roleName,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSecondaryContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 22),
+
+                // 1. Personal Information
+                GrihoSectionCard(
+                  title: 'Personal Information',
+                  subtitle: 'Details as per your National ID (NID)',
+                  icon: Iconsax.user,
+                  children: [
+                    GrihoTextField(
+                      controller: _nameController,
+                      label: 'Name (As per NID)',
+                      hint: 'Enter your full name',
+                      prefixIcon: Iconsax.personalcard,
+                      textCapitalization: TextCapitalization.words,
+                      enabled: !_isSaving,
+                      textInputAction: TextInputAction.next,
+                      validator: GrihoValidators.name,
+                    ),
+                    const SizedBox(height: 16),
+                    GrihoTextField(
+                      controller: _nidController,
+                      label: 'Your NID Number',
+                      hint: '10, 13 or 17 digits (Optional)',
+                      prefixIcon: Iconsax.card,
+                      enabled: !_isSaving,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
+                      maxLength: 17,
+                      counterText: '',
+                      validator: GrihoValidators.optionalNid,
+                    ),
+                    const SizedBox(height: 16),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: _isSaving ? null : _pickDateOfBirth,
+                      child: InputDecorator(
+                        isEmpty: _dateOfBirth == null,
+                        decoration: const InputDecoration(
+                          labelText: 'Date of Birth (DD/MM/YYYY)',
+                          prefixIcon: Icon(
+                            Iconsax.calendar_1,
+                            color: GrihoColors.emerald,
+                            size: 20,
+                          ),
+                          suffixIcon: Icon(Iconsax.calendar, size: 18),
+                        ),
+                        child: _dateOfBirth == null
+                            ? const SizedBox.shrink()
+                            : Text(
+                                _formatDob(_dateOfBirth!),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    GrihoPickerField<String>(
+                      label: 'Select Occupation',
+                      hint: 'Choose your occupation',
+                      sheetTitle: 'Select Occupation',
+                      searchHint: 'Search occupation...',
+                      icon: Iconsax.briefcase,
+                      items: _effectiveOccupations,
+                      value: _occupation,
+                      enabled: !_isSaving,
+                      itemTitle: (item) => item,
+                      onChanged: (val) => setState(() => _occupation = val),
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      'Gender',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _RadioOptionCard(
+                            label: 'Male',
+                            selected: _gender == 'Male',
+                            enabled: !_isSaving,
+                            onTap: () => setState(() => _gender = 'Male'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _RadioOptionCard(
+                            label: 'Female',
+                            selected: _gender == 'Female',
+                            enabled: !_isSaving,
+                            onTap: () => setState(() => _gender = 'Female'),
+                          ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
+                    const SizedBox(height: 18),
+                    Text(
+                      'Marital Status',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.secondaryContainer,
-                        borderRadius: BorderRadius.circular(20),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _RadioOptionCard(
+                            label: 'Married',
+                            selected: _maritalStatus == 'Married',
+                            enabled: !_isSaving,
+                            onTap: () =>
+                                setState(() => _maritalStatus = 'Married'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _RadioOptionCard(
+                            label: 'Unmarried',
+                            selected: _maritalStatus == 'Unmarried',
+                            enabled: !_isSaving,
+                            onTap: () =>
+                                setState(() => _maritalStatus = 'Unmarried'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+
+                // 2. Upload NID Photo
+                GrihoSectionCard(
+                  title: 'Upload NID Photo',
+                  subtitle: 'Tap a card to view or upload clear NID photos',
+                  icon: Iconsax.camera,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _NidPhotoBox(
+                            label: 'Your NID Front Side',
+                            imageProvider: nidFrontProvider,
+                            isLoading:
+                                _processingTarget == _PhotoTarget.nidFront,
+                            enabled: !_isSaving && !_isProcessingPhoto,
+                            onTap: () =>
+                                _showPhotoOptions(_PhotoTarget.nidFront),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _NidPhotoBox(
+                            label: 'Your NID Back Side',
+                            imageProvider: nidBackProvider,
+                            isLoading:
+                                _processingTarget == _PhotoTarget.nidBack,
+                            enabled: !_isSaving && !_isProcessingPhoto,
+                            onTap: () =>
+                                _showPhotoOptions(_PhotoTarget.nidBack),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+
+                // 3. Account & Security (All 3 Permanently Locked)
+                GrihoSectionCard(
+                  title: 'Account & Security',
+                  subtitle: 'Verified credentials cannot be modified',
+                  icon: Iconsax.shield_tick,
+                  children: [
+                    InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: 'Griho Public ID',
+                        prefixIcon: const Icon(
+                          Iconsax.finger_scan,
+                          color: GrihoColors.emerald,
+                          size: 20,
+                        ),
+                        suffixIcon: publicId.isNotEmpty
+                            ? IconButton(
+                                tooltip: 'Copy ID',
+                                icon: const Icon(Iconsax.copy, size: 19),
+                                onPressed: () =>
+                                    _copyToClipboard(publicId, 'Griho ID'),
+                              )
+                            : null,
+                        filled: true,
+                        fillColor: theme.colorScheme.surfaceContainerHighest
+                            .withValues(alpha: 0.45),
                       ),
                       child: Text(
-                        roleName,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: theme.colorScheme.onSecondaryContainer,
+                        publicId.isNotEmpty ? publicId : 'Not assigned',
+                        style: const TextStyle(
                           fontWeight: FontWeight.w700,
+                          letterSpacing: 0.5,
                         ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: 'Email Address (Verified)',
+                        prefixIcon: const Icon(
+                          Iconsax.sms,
+                          color: GrihoColors.emerald,
+                          size: 20,
+                        ),
+                        suffixIcon: Icon(
+                          Iconsax.lock,
+                          size: 18,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        filled: true,
+                        fillColor: theme.colorScheme.surfaceContainerHighest
+                            .withValues(alpha: 0.45),
+                      ),
+                      child: Text(
+                        widget.user.email?.trim().isNotEmpty == true
+                            ? widget.user.email!.trim()
+                            : 'No email linked',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: 'Phone Number',
+                        prefixIcon: const Icon(
+                          Iconsax.call,
+                          color: GrihoColors.emerald,
+                          size: 20,
+                        ),
+                        suffixIcon: Icon(
+                          Iconsax.lock,
+                          size: 18,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        filled: true,
+                        fillColor: theme.colorScheme.surfaceContainerHighest
+                            .withValues(alpha: 0.45),
+                      ),
+                      child: Text(
+                        widget.user.phoneNumber?.trim().isNotEmpty == true
+                            ? widget.user.phoneNumber!.trim()
+                            : 'No phone linked',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 22),
-
-              // 1. Personal Information
-              GrihoSectionCard(
-                title: 'Personal Information',
-                subtitle: 'Details as per your National ID (NID)',
-                icon: Iconsax.user,
-                children: [
-                  GrihoTextField(
-                    controller: _nameController,
-                    label: 'Name (As per NID)',
-                    hint: 'Enter your full name',
-                    prefixIcon: Iconsax.personalcard,
-                    textCapitalization: TextCapitalization.words,
-                    enabled: !_isSaving,
-                    textInputAction: TextInputAction.next,
-                    validator: GrihoValidators.name,
-                  ),
-                  const SizedBox(height: 16),
-                  GrihoTextField(
-                    controller: _nidController,
-                    label: 'Your NID Number',
-                    hint: '10, 13 or 17 digits (Optional)',
-                    prefixIcon: Iconsax.card,
-                    enabled: !_isSaving,
-                    keyboardType: TextInputType.number,
-                    textInputAction: TextInputAction.done,
-                    maxLength: 17,
-                    counterText: '',
-                    validator: GrihoValidators.optionalNid,
-                  ),
-                  const SizedBox(height: 16),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: _isSaving ? null : _pickDateOfBirth,
-                    child: InputDecorator(
-                      isEmpty: _dateOfBirth == null,
-                      decoration: const InputDecoration(
-                        labelText: 'Date of Birth (DD/MM/YYYY)',
-                        prefixIcon: Icon(
-                          Iconsax.calendar_1,
-                          color: GrihoColors.emerald,
-                          size: 20,
-                        ),
-                        suffixIcon: Icon(Iconsax.calendar, size: 18),
-                      ),
-                      child: _dateOfBirth == null
-                          ? const SizedBox.shrink()
-                          : Text(
-                              _formatDob(_dateOfBirth!),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  GrihoPickerField<String>(
-                    label: 'Select Occupation',
-                    hint: 'Choose your occupation',
-                    sheetTitle: 'Select Occupation',
-                    searchHint: 'Search occupation...',
-                    icon: Iconsax.briefcase,
-                    items: _occupations,
-                    value: _occupation,
-                    enabled: !_isSaving,
-                    itemTitle: (item) => item,
-                    onChanged: (val) => setState(() => _occupation = val),
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    'Gender',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _RadioOptionCard(
-                          label: 'Male',
-                          selected: _gender == 'Male',
-                          enabled: !_isSaving,
-                          onTap: () => setState(() => _gender = 'Male'),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _RadioOptionCard(
-                          label: 'Female',
-                          selected: _gender == 'Female',
-                          enabled: !_isSaving,
-                          onTap: () => setState(() => _gender = 'Female'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    'Marital Status',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _RadioOptionCard(
-                          label: 'Married',
-                          selected: _maritalStatus == 'Married',
-                          enabled: !_isSaving,
-                          onTap: () =>
-                              setState(() => _maritalStatus = 'Married'),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _RadioOptionCard(
-                          label: 'Unmarried',
-                          selected: _maritalStatus == 'Unmarried',
-                          enabled: !_isSaving,
-                          onTap: () =>
-                              setState(() => _maritalStatus = 'Unmarried'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
-
-              // 2. Upload NID Photo
-              GrihoSectionCard(
-                title: 'Upload NID Photo',
-                subtitle: 'Tap a card to view or upload clear NID photos',
-                icon: Iconsax.camera,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _NidPhotoBox(
-                          label: 'Your NID Front Side',
-                          imageProvider: nidFrontProvider,
-                          enabled: !_isSaving && !_isProcessingPhoto,
-                          onTap: () => _showPhotoOptions(_PhotoTarget.nidFront),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _NidPhotoBox(
-                          label: 'Your NID Back Side',
-                          imageProvider: nidBackProvider,
-                          enabled: !_isSaving && !_isProcessingPhoto,
-                          onTap: () => _showPhotoOptions(_PhotoTarget.nidBack),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
-
-              // 3. Account & Security (All 3 Permanently Locked)
-              GrihoSectionCard(
-                title: 'Account & Security',
-                subtitle: 'Verified credentials cannot be modified',
-                icon: Iconsax.shield_tick,
-                children: [
-                  InputDecorator(
-                    decoration: InputDecoration(
-                      labelText: 'Griho Public ID',
-                      prefixIcon: const Icon(
-                        Iconsax.finger_scan,
-                        color: GrihoColors.emerald,
-                        size: 20,
-                      ),
-                      suffixIcon: IconButton(
-                        tooltip: 'Copy ID',
-                        icon: const Icon(Iconsax.copy, size: 19),
-                        onPressed: () =>
-                            _copyToClipboard(widget.user.publicId, 'Griho ID'),
-                      ),
-                      filled: true,
-                      fillColor: theme.colorScheme.surfaceContainerHighest
-                          .withValues(alpha: 0.45),
-                    ),
-                    child: Text(
-                      widget.user.publicId,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  InputDecorator(
-                    decoration: InputDecoration(
-                      labelText: 'Email Address (Verified)',
-                      prefixIcon: const Icon(
-                        Iconsax.sms,
-                        color: GrihoColors.emerald,
-                        size: 20,
-                      ),
-                      suffixIcon: Icon(
-                        Iconsax.lock,
-                        size: 18,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      filled: true,
-                      fillColor: theme.colorScheme.surfaceContainerHighest
-                          .withValues(alpha: 0.45),
-                    ),
-                    child: Text(
-                      widget.user.email?.trim().isNotEmpty == true
-                          ? widget.user.email!
-                          : 'No email linked',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  InputDecorator(
-                    decoration: InputDecoration(
-                      labelText: 'Phone Number',
-                      prefixIcon: const Icon(
-                        Iconsax.call,
-                        color: GrihoColors.emerald,
-                        size: 20,
-                      ),
-                      suffixIcon: Icon(
-                        Iconsax.lock,
-                        size: 18,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      filled: true,
-                      fillColor: theme.colorScheme.surfaceContainerHighest
-                          .withValues(alpha: 0.45),
-                    ),
-                    child: Text(
-                      widget.user.phoneNumber ?? 'No phone linked',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 28),
-              GrihoPrimaryButton(
-                label: _isSaving ? 'Saving Changes...' : 'Save Changes',
-                icon: Iconsax.tick_circle,
-                isLoading: _isSaving || _isProcessingPhoto,
-                onPressed: _saveProfile,
-              ),
-            ],
+                const SizedBox(height: 28),
+                GrihoPrimaryButton(
+                  label: _isSaving ? 'Saving Changes...' : 'Save Changes',
+                  icon: Iconsax.tick_circle,
+                  isLoading: _isSaving || _isProcessingPhoto,
+                  onPressed: _saveProfile,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -976,12 +1066,14 @@ class _NidPhotoBox extends StatelessWidget {
   const _NidPhotoBox({
     required this.label,
     required this.imageProvider,
+    required this.isLoading,
     required this.enabled,
     required this.onTap,
   });
 
   final String label;
   final ImageProvider? imageProvider;
+  final bool isLoading;
   final bool enabled;
   final VoidCallback onTap;
 
@@ -1011,7 +1103,9 @@ class _NidPhotoBox extends StatelessWidget {
                 width: hasImage ? 1.5 : 1,
               ),
             ),
-            child: hasImage
+            child: isLoading
+                ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                : hasImage
                 ? Stack(
                     fit: StackFit.expand,
                     children: [
@@ -1020,6 +1114,13 @@ class _NidPhotoBox extends StatelessWidget {
                         child: Image(
                           image: imageProvider!,
                           fit: BoxFit.contain,
+                          errorBuilder: (context, error, stackTrace) => Center(
+                            child: Icon(
+                              Icons.broken_image_outlined,
+                              size: 28,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
                         ),
                       ),
                       Positioned(

@@ -154,7 +154,7 @@ class MonthlyRent {
       tenantId: tenantId ?? this.tenantId,
       tenantUserId: clearTenantUserId
           ? null
-          : tenantUserId ?? this.tenantUserId,
+          : (tenantUserId ?? this.tenantUserId),
       rentRateId: rentRateId ?? this.rentRateId,
       monthlyRate: monthlyRate ?? this.monthlyRate,
       amount: amount ?? this.amount,
@@ -172,4 +172,58 @@ class MonthlyRent {
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    return other is MonthlyRent &&
+        other.id == id &&
+        other.ownerId == ownerId &&
+        other.propertyId == propertyId &&
+        other.unitId == unitId &&
+        other.tenantId == tenantId &&
+        other.tenantUserId == tenantUserId &&
+        other.rentRateId == rentRateId &&
+        other.monthlyRate == monthlyRate &&
+        other.amount == amount &&
+        other.paidAmount == paidAmount &&
+        other.chargeableDays == chargeableDays &&
+        other.daysInBillingPeriod == daysInBillingPeriod &&
+        other.prorationFactor == prorationFactor &&
+        other.billingPeriodStart == billingPeriodStart &&
+        other.billingPeriodEnd == billingPeriodEnd &&
+        other.chargePeriodStart == chargePeriodStart &&
+        other.chargePeriodEnd == chargePeriodEnd &&
+        other.dueDate == dueDate &&
+        other.status == status &&
+        other.createdAt == createdAt &&
+        other.updatedAt == updatedAt;
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    id,
+    ownerId,
+    propertyId,
+    unitId,
+    tenantId,
+    tenantUserId,
+    rentRateId,
+    monthlyRate,
+    amount,
+    paidAmount,
+    chargeableDays,
+    daysInBillingPeriod,
+    prorationFactor,
+    billingPeriodStart,
+    billingPeriodEnd,
+    chargePeriodStart,
+    chargePeriodEnd,
+    dueDate,
+    status,
+    createdAt,
+    updatedAt,
+  ]);
 }

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/design_system/design_system.dart';
+import '../../../../core/services/audit_logger_service.dart';
 import '../../../properties/domain/entities/property.dart';
 import '../../../properties/presentation/providers/property_provider.dart';
 import '../../../tenants/data/models/tenant_model.dart';
@@ -31,7 +32,7 @@ class _ChangeUnitRentScreenState extends ConsumerState<ChangeUnitRentScreen> {
   final _formKey = GlobalKey<FormState>();
   final _amountController = TextEditingController();
 
-  DateTime _effectiveFrom = DateTime.now();
+  DateTime _effectiveFrom = _dateOnly(DateTime.now());
 
   bool _isSubmitting = false;
   bool _isLoading = true;
@@ -40,6 +41,10 @@ class _ChangeUnitRentScreenState extends ConsumerState<ChangeUnitRentScreen> {
   Property? _property;
   Tenant? _tenant;
   double? _currentRentAmount;
+
+  static DateTime _dateOnly(DateTime value) {
+    return DateTime(value.year, value.month, value.day);
+  }
 
   @override
   void initState() {
@@ -54,8 +59,18 @@ class _ChangeUnitRentScreenState extends ConsumerState<ChangeUnitRentScreen> {
   }
 
   Future<void> _loadData() async {
+    setState(() => _isLoading = true);
+
     try {
-      final unit = await ref.read(unitByIdProvider(widget.unitId).future);
+      final normalizedUnitId = widget.unitId.trim();
+      if (normalizedUnitId.isEmpty) {
+        if (mounted) {
+          setState(() => _isLoading = false);
+        }
+        return;
+      }
+
+      final unit = await ref.read(unitByIdProvider(normalizedUnitId).future);
       if (!mounted || unit == null) {
         if (mounted) {
           setState(() => _isLoading = false);
@@ -73,7 +88,6 @@ class _ChangeUnitRentScreenState extends ConsumerState<ChangeUnitRentScreen> {
         return;
       }
 
-      // Fetch active tenants and current rent rate in parallel.
       final results = await Future.wait<dynamic>([
         ref.read(getActiveTenantsByUnitIdProvider)(unit.id),
         ref.read(
@@ -90,6 +104,7 @@ class _ChangeUnitRentScreenState extends ConsumerState<ChangeUnitRentScreen> {
       if (tenants.isEmpty && unit.status == UnitStatus.occupied) {
         final snap = await FirebaseFirestore.instance
             .collection('tenants')
+            .where('ownerId', isEqualTo: property.ownerId)
             .where('unitId', isEqualTo: unit.id)
             .where('status', isEqualTo: 'active')
             .limit(10)
@@ -127,11 +142,19 @@ class _ChangeUnitRentScreenState extends ConsumerState<ChangeUnitRentScreen> {
   }
 
   Future<void> _selectEffectiveDate() async {
+    if (_isSubmitting) {
+      return;
+    }
+
+    final initialDate = _effectiveFrom.isBefore(DateTime(2020))
+        ? DateTime(2020)
+        : _effectiveFrom;
+
     final selectedDate = await showDatePicker(
       context: context,
-      initialDate: _effectiveFrom,
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 3650)),
+      initialDate: initialDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
     );
 
     if (!mounted || selectedDate == null) {
@@ -139,11 +162,7 @@ class _ChangeUnitRentScreenState extends ConsumerState<ChangeUnitRentScreen> {
     }
 
     setState(() {
-      _effectiveFrom = DateTime(
-        selectedDate.year,
-        selectedDate.month,
-        selectedDate.day,
-      );
+      _effectiveFrom = _dateOnly(selectedDate);
     });
   }
 
@@ -164,12 +183,11 @@ class _ChangeUnitRentScreenState extends ConsumerState<ChangeUnitRentScreen> {
     }
 
     final amount = double.tryParse(_amountController.text.trim());
-    if (amount == null || amount <= 0) {
+    if (amount == null || !amount.isFinite || amount <= 0) {
       GrihoFeedback.showError(context, 'Please enter a valid rent amount.');
       return;
     }
 
-    // Skip Firestore write if amount is identical to current rent rate.
     if (_currentRentAmount != null &&
         (amount - _currentRentAmount!).abs() < 0.01) {
       GrihoFeedback.showInfo(
@@ -193,9 +211,8 @@ class _ChangeUnitRentScreenState extends ConsumerState<ChangeUnitRentScreen> {
       return;
     }
 
-    setState(() => _isSubmitting = false);
-
     if (result == null) {
+      setState(() => _isSubmitting = false);
       final error = ref
           .read(rentRateControllerProvider)
           .whenOrNull(error: (e, _) => e.toString());
@@ -213,6 +230,21 @@ class _ChangeUnitRentScreenState extends ConsumerState<ChangeUnitRentScreen> {
       unitRentRateHistoryProvider((unitId: unit.id, ownerId: property.ownerId)),
     );
 
+    await AuditLoggerService.log(
+      ownerId: property.ownerId,
+      propertyId: property.id,
+      propertyName: property.name,
+      category: 'rent',
+      actionTitle: 'Unit ${unit.unitNumber} Rent Updated',
+      details:
+          'Monthly rent updated to ৳${formatRentAmount(amount)} effective ${formatRentDate(_effectiveFrom)}.',
+    );
+
+    if (!mounted) {
+      return;
+    }
+
+    setState(() => _isSubmitting = false);
     GrihoFeedback.showSuccess(context, 'Rent rate updated successfully.');
     context.pop(result);
   }
@@ -389,7 +421,7 @@ class _ChangeUnitRentScreenState extends ConsumerState<ChangeUnitRentScreen> {
                         return 'Please enter the new rent amount.';
                       }
                       final amount = double.tryParse(text);
-                      if (amount == null || amount <= 0) {
+                      if (amount == null || !amount.isFinite || amount <= 0) {
                         return 'Enter a valid amount greater than zero.';
                       }
                       return null;

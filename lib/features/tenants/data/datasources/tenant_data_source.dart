@@ -62,17 +62,44 @@ class TenantDataSource {
     required String propertyId,
   }) async {
     final currentUid = _auth.currentUser?.uid.trim() ?? '';
-    if (currentUid.isEmpty) {
+    final normalizedOwnerId = ownerId.trim();
+    final normalizedPropertyId = propertyId.trim();
+
+    if (currentUid.isEmpty ||
+        normalizedOwnerId.isEmpty ||
+        normalizedPropertyId.isEmpty) {
       return false;
     }
-    if (currentUid == ownerId) {
+    if (currentUid == normalizedOwnerId) {
       return true;
     }
 
     final accessDoc = await _managerAccess
-        .doc('${currentUid}_$propertyId')
+        .doc('${currentUid}_$normalizedPropertyId')
         .get();
-    return accessDoc.exists && accessDoc.data()?['status'] == 'active';
+    if (accessDoc.exists && accessDoc.data()?['status'] == 'active') {
+      return true;
+    }
+
+    final fallbackSnap = await _managerAccess
+        .where('ownerId', isEqualTo: normalizedOwnerId)
+        .where('propertyId', isEqualTo: normalizedPropertyId)
+        .where('managerUserId', isEqualTo: currentUid)
+        .where('status', isEqualTo: 'active')
+        .limit(1)
+        .get();
+    if (fallbackSnap.docs.isNotEmpty) {
+      return true;
+    }
+
+    final uidFieldSnap = await _managerAccess
+        .where('ownerId', isEqualTo: normalizedOwnerId)
+        .where('propertyId', isEqualTo: normalizedPropertyId)
+        .where('userId', isEqualTo: currentUid)
+        .where('status', isEqualTo: 'active')
+        .limit(1)
+        .get();
+    return uidFieldSnap.docs.isNotEmpty;
   }
 
   // ==========================================================================
@@ -624,7 +651,7 @@ class TenantDataSource {
     final normalizedPropertyId = tenant.propertyId.trim();
     final normalizedUnitId = tenant.unitId.trim();
 
-    if (tenant.ownerId != normalizedOwnerId) {
+    if (tenant.ownerId.trim() != normalizedOwnerId) {
       throw StateError('This tenant does not belong to the property owner.');
     }
 
@@ -802,7 +829,7 @@ class TenantDataSource {
       );
     }
 
-    if (amount <= 0) {
+    if (!amount.isFinite || amount <= 0) {
       throw ArgumentError('Rent amount must be greater than zero.');
     }
 
@@ -867,7 +894,7 @@ class TenantDataSource {
       }
 
       final tenant = TenantModel.fromFirestore(tenantSnapshot);
-      if (tenant.ownerId != normalizedOwnerId) {
+      if (tenant.ownerId.trim() != normalizedOwnerId) {
         throw StateError('This tenant does not belong to the property owner.');
       }
       if (tenant.status != TenantStatus.inactive) {
@@ -1221,7 +1248,7 @@ class TenantDataSource {
     required String phone,
     required String ownerId,
   }) async {
-    final normalizedPhone = phone.trim();
+    final normalizedPhone = PhoneNumberUtils.clean(phone);
     final normalizedOwnerId = ownerId.trim();
 
     if (normalizedPhone.isEmpty || normalizedOwnerId.isEmpty) {

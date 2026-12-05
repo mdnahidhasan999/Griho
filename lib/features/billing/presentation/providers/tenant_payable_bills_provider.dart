@@ -23,15 +23,25 @@ final currentTenantPayableBillsProvider =
         return const [];
       }
 
+      final tenantId = tenant.id.trim();
       final monthlyBills = await ref.watch(
         currentTenantMonthlyBillsProvider.future,
       );
 
       final payableByKey = <String, TenantPayableBill>{};
       for (final bill in monthlyBills) {
-        if (bill.tenantUserId != uid) {
+        final billUserId = bill.tenantUserId?.trim();
+        final billTenantId = bill.tenantId.trim();
+        final matchesUser = billUserId == uid;
+        final matchesTenantProfile =
+            tenantId.isNotEmpty &&
+            billTenantId == tenantId &&
+            (billUserId == null || billUserId.isEmpty);
+
+        if (!matchesUser && !matchesTenantProfile) {
           continue;
         }
+
         final payable = TenantPayableBill.fromMonthlyBill(bill);
         if (payable.isPayable) {
           payableByKey[payable.uniqueKey] = payable;
@@ -63,7 +73,7 @@ final currentTenantMonthlyInvoiceGroupsProvider =
 
       final allByKey = <String, TenantPayableBill>{};
       for (final bill in historyBills) {
-        if (bill.tenantUserId != uid) {
+        if (bill.tenantUserId?.trim() != uid) {
           continue;
         }
         if (bill.status == MonthlyBillStatus.cancelled) {
@@ -106,5 +116,10 @@ int _comparePayableBills(TenantPayableBill a, TenantPayableBill b) {
     return dateComparison;
   }
 
-  return a.title.compareTo(b.title);
+  final titleComparison = a.title.compareTo(b.title);
+  if (titleComparison != 0) {
+    return titleComparison;
+  }
+
+  return a.uniqueKey.compareTo(b.uniqueKey);
 }

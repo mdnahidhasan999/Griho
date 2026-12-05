@@ -50,13 +50,14 @@ class AuthControllerState {
     AppUser? user,
     String? invitationId,
     bool clearError = false,
+    bool clearUser = false,
     bool clearInvitation = false,
   }) {
     return AuthControllerState(
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
       linkSent: linkSent ?? this.linkSent,
-      user: user ?? this.user,
+      user: clearUser ? null : user ?? this.user,
       invitationId: clearInvitation ? null : invitationId ?? this.invitationId,
     );
   }
@@ -344,6 +345,7 @@ class AuthController extends Notifier<AuthControllerState> {
         if (_firebaseAuth.currentUser != null) {
           await _firebaseAuth.signOut();
         }
+        await GoogleSignIn.instance.signOut();
       } catch (_) {}
 
       state = state.copyWith(
@@ -426,22 +428,40 @@ class AuthController extends Notifier<AuthControllerState> {
     }
   }
 
-  Future<void> changePassword({
+  Future<bool> changePassword({
     required String currentPassword,
     required String newPassword,
   }) async {
-    final user = _firebaseAuth.currentUser;
-    if (user == null || user.email == null) {
-      throw StateError('No authenticated user found.');
+    state = state.copyWith(isLoading: true, clearError: true);
+
+    try {
+      if (newPassword.length < 6) {
+        throw ArgumentError('Password must contain at least 6 characters.');
+      }
+
+      final user = _firebaseAuth.currentUser;
+      final email = user?.email?.trim();
+      if (user == null || email == null || email.isEmpty) {
+        throw StateError('No authenticated user found.');
+      }
+
+      final credential = EmailAuthProvider.credential(
+        email: email,
+        password: currentPassword,
+      );
+
+      await user.reauthenticateWithCredential(credential);
+      await user.updatePassword(newPassword);
+
+      state = state.copyWith(isLoading: false, clearError: true);
+      return true;
+    } catch (error) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: _friendlyAuthError(error),
+      );
+      return false;
     }
-
-    final credential = EmailAuthProvider.credential(
-      email: user.email!,
-      password: currentPassword,
-    );
-
-    await user.reauthenticateWithCredential(credential);
-    await user.updatePassword(newPassword);
   }
 
   // ============================================================

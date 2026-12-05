@@ -30,7 +30,7 @@ class _TenantInvitationReceiveScreenState
     extends ConsumerState<TenantInvitationReceiveScreen> {
   TenantInvitation? _invitation;
 
-  List<String> _houseRules = const [];
+  List<String> _houseRules = const <String>[];
   String _ownerName = '';
   bool _agreedToRules = false;
 
@@ -79,7 +79,7 @@ class _TenantInvitationReceiveScreenState
         setState(() {
           _isLoading = false;
           _invitation = null;
-          _houseRules = const [];
+          _houseRules = const <String>[];
           _ownerName = '';
           _errorMessage =
               'This invitation does not exist, has expired, or is no longer available.';
@@ -87,7 +87,7 @@ class _TenantInvitationReceiveScreenState
         return;
       }
 
-      List<String> loadedRules = const [];
+      List<String> loadedRules = const <String>[];
       String loadedOwnerName = '';
 
       final ownerId = invitation.ownerId.trim();
@@ -101,15 +101,16 @@ class _TenantInvitationReceiveScreenState
           loadedOwnerName = (rawData?['ownerName'] ?? '').toString().trim();
           final rawRules = rawData?['rules'];
           if (rawRules is List) {
-            loadedRules = rawRules
-                .whereType<String>()
-                .map((e) => e.trim())
-                .where((e) => e.isNotEmpty)
-                .toList();
+            loadedRules = List<String>.unmodifiable(
+              rawRules
+                  .whereType<String>()
+                  .map((e) => e.trim())
+                  .where((e) => e.isNotEmpty),
+            );
           }
         } catch (_) {
           // Keep invitation accessible even if house rules doc is unreadable or absent.
-          loadedRules = const [];
+          loadedRules = const <String>[];
         }
       }
 
@@ -131,7 +132,7 @@ class _TenantInvitationReceiveScreenState
       setState(() {
         _isLoading = false;
         _invitation = null;
-        _houseRules = const [];
+        _houseRules = const <String>[];
         _ownerName = '';
         _errorMessage = _cleanError(error);
       });
@@ -141,6 +142,16 @@ class _TenantInvitationReceiveScreenState
   Future<void> _acceptInvitation() async {
     final invitation = _invitation;
     if (invitation == null || _isAccepting || _isAccepted) {
+      return;
+    }
+
+    final invitationId = invitation.id.trim();
+    if (invitationId.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Invitation identifier is invalid.';
+        });
+      }
       return;
     }
 
@@ -156,7 +167,7 @@ class _TenantInvitationReceiveScreenState
     if (_houseRules.isNotEmpty && !_agreedToRules) {
       GrihoFeedback.showWarning(
         context,
-        'অনুগ্রহ করে আগে মালিকের বাসা ভাড়ার নিয়মাবলীতে সম্মতি দিন।',
+        'অনুগ্রহ করে আগে মালিকের বাসা ভাড়ার নিয়মাবলীতে সম্মতি দিন।',
       );
       return;
     }
@@ -167,13 +178,14 @@ class _TenantInvitationReceiveScreenState
     });
 
     try {
-      await ref.read(acceptTenantInvitationProvider)(invitation.id);
+      await ref.read(acceptTenantInvitationProvider)(invitationId);
 
       if (!mounted) {
         return;
       }
 
       ref.invalidate(recipientInvitationsProvider);
+      ref.invalidate(currentTenantPendingInvitationProvider);
       ref.invalidate(currentTenantProvider);
       ref.invalidate(tenantDashboardProvider);
 
@@ -249,6 +261,16 @@ class _TenantInvitationReceiveScreenState
       return;
     }
 
+    final invitationId = invitation.id.trim();
+    if (invitationId.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Invitation identifier is invalid.';
+        });
+      }
+      return;
+    }
+
     final shouldReject = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -284,13 +306,15 @@ class _TenantInvitationReceiveScreenState
     });
 
     try {
-      await ref.read(cancelTenantInvitationProvider)(invitation.id);
+      await ref.read(cancelTenantInvitationProvider)(invitationId);
 
       if (!mounted) {
         return;
       }
 
+      ref.invalidate(recipientInvitationsProvider);
       ref.invalidate(currentTenantPendingInvitationProvider);
+      ref.invalidate(tenantDashboardProvider);
 
       setState(() {
         _isAccepting = false;
@@ -528,8 +552,8 @@ class _TenantInvitationReceiveScreenState
             GrihoSectionCard(
               title: 'House Rules & Policies (${_houseRules.length})',
               subtitle: _ownerName.isNotEmpty
-                  ? '$_ownerName-এর নির্ধারিত বাসা ভাড়ার নিয়মাবলী'
-                  : 'মালিকের নির্ধারিত বাসা ভাড়ার নিয়মাবলী',
+                  ? '$_ownerName-এর নির্ধারিত বাসা ভাড়ার নিয়মাবলী'
+                  : 'মালিকের নির্ধারিত বাসা ভাড়ার নিয়মাবলী',
               icon: Iconsax.document_text_1,
               children: [
                 for (var i = 0; i < _houseRules.length; i++) ...[
@@ -593,7 +617,7 @@ class _TenantInvitationReceiveScreenState
                         vertical: 2,
                       ),
                       title: Text(
-                        'আমি মালিকের নির্ধারিত সকল বাসা ভাড়ার নিয়মাবলী পড়েছি এবং মেনে চলতে সম্মত আছি।',
+                        'আমি মালিকের নির্ধারিত সকল বাসা ভাড়ার নিয়মাবলী পড়েছি এবং মেনে চলতে সম্মত আছি।',
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontWeight: FontWeight.w700,
                           height: 1.35,

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/design_system/design_system.dart';
+import '../../../../core/services/audit_logger_service.dart';
 import '../../../billing/presentation/providers/tenancy_billing_target_provider.dart';
 import '../../../properties/domain/entities/property.dart';
 import '../../../properties/presentation/providers/property_provider.dart';
@@ -58,7 +59,12 @@ class _MonthlyRentScreenState extends ConsumerState<MonthlyRentScreen> {
     });
 
     try {
-      final unit = await ref.read(unitByIdProvider(widget.unitId).future);
+      final normalizedUnitId = widget.unitId.trim();
+      if (normalizedUnitId.isEmpty) {
+        throw StateError('Unit ID cannot be empty.');
+      }
+
+      final unit = await ref.read(unitByIdProvider(normalizedUnitId).future);
       if (unit == null) {
         throw StateError('Unit not found.');
       }
@@ -86,7 +92,6 @@ class _MonthlyRentScreenState extends ConsumerState<MonthlyRentScreen> {
         );
       }
 
-      // Fetch active tenants and period rents concurrently.
       final results = await Future.wait<dynamic>([
         ref.read(getActiveTenantsByUnitIdProvider)(unit.id),
         ref.read(monthlyRentByUnitAndPeriodProvider(periodArgs).future),
@@ -98,6 +103,7 @@ class _MonthlyRentScreenState extends ConsumerState<MonthlyRentScreen> {
       if (activeTenants.isEmpty && unit.status == UnitStatus.occupied) {
         final snap = await FirebaseFirestore.instance
             .collection('tenants')
+            .where('ownerId', isEqualTo: property.ownerId)
             .where('unitId', isEqualTo: unit.id)
             .where('status', isEqualTo: 'active')
             .limit(10)
@@ -202,17 +208,18 @@ class _MonthlyRentScreenState extends ConsumerState<MonthlyRentScreen> {
       return;
     }
 
-    final lastDay = _billingPeriodEnd.subtract(const Duration(days: 1));
+    final lastAllowed = DateTime(2100);
+    final initial = _dueDate.isBefore(_billingPeriodStart)
+        ? _billingPeriodStart
+        : _dueDate.isAfter(lastAllowed)
+        ? lastAllowed
+        : _dueDate;
 
     final selected = await showDatePicker(
       context: context,
-      initialDate: _dueDate.isBefore(_billingPeriodStart)
-          ? _billingPeriodStart
-          : _dueDate.isAfter(lastDay)
-          ? lastDay
-          : _dueDate,
+      initialDate: initial,
       firstDate: _billingPeriodStart,
-      lastDate: lastDay,
+      lastDate: lastAllowed,
       helpText: 'Select rent due date',
     );
 
@@ -241,11 +248,10 @@ class _MonthlyRentScreenState extends ConsumerState<MonthlyRentScreen> {
       return;
     }
 
-    if (_dueDate.isBefore(_billingPeriodStart) ||
-        !_dueDate.isBefore(_billingPeriodEnd)) {
+    if (_dueDate.isBefore(_billingPeriodStart)) {
       GrihoFeedback.showError(
         context,
-        'Due date must be within the selected billing month.',
+        'Due date cannot be before the selected billing month starts.',
       );
       return;
     }
@@ -278,16 +284,17 @@ class _MonthlyRentScreenState extends ConsumerState<MonthlyRentScreen> {
 
       final generateMonthlyRent = ref.read(generateMonthlyRentProvider);
       final generatedRents = <MonthlyRent>[];
+      final normalizedUnitId = unit.id.trim();
 
       for (final target in tenancyTargets) {
-        if (target.unitId != unit.id) {
+        if (target.unitId.trim() != normalizedUnitId) {
           continue;
         }
 
         final request = GenerateMonthlyRentRequest(
           ownerId: property.ownerId,
           propertyId: property.id,
-          unitId: target.unitId,
+          unitId: normalizedUnitId,
           tenantId: target.tenantId,
           tenantUserId: target.tenantUserId,
           billingPeriodStart: _billingPeriodStart,
@@ -305,7 +312,6 @@ class _MonthlyRentScreenState extends ConsumerState<MonthlyRentScreen> {
         return;
       }
 
-      // Invalidate cache first so freshly generated records are displayed immediately.
       await _loadBillingPeriodData(invalidateFirst: true);
 
       if (!mounted) {
@@ -318,6 +324,27 @@ class _MonthlyRentScreenState extends ConsumerState<MonthlyRentScreen> {
           ownerId: property.ownerId,
         )),
       );
+
+      if (generatedRents.isNotEmpty) {
+        final totalGenerated = generatedRents.fold<double>(
+          0.0,
+          (sum, r) => sum + r.amount,
+        );
+        await AuditLoggerService.log(
+          ownerId: property.ownerId,
+          propertyId: property.id,
+          propertyName: property.name,
+          category: 'rent',
+          actionTitle:
+              'Unit ${unit.unitNumber} ${formatRentMonth(_billingPeriodStart)} Rent Generated',
+          details:
+              'Generated ${generatedRents.length} rent record(s) totaling ৳${formatRentAmount(totalGenerated)}.',
+        );
+      }
+
+      if (!mounted) {
+        return;
+      }
 
       setState(() => _isGenerating = false);
 

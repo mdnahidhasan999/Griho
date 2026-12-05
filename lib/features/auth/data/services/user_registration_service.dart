@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../../../core/utils/phone_number_utils.dart';
@@ -122,6 +123,11 @@ class UserRegistrationService {
         normalizedName: normalizedName,
         normalizedPhone: normalizedPhone,
       );
+      if (intent == RegistrationIntent.tenant) {
+        final invitation = await _tenantInvitationDataSource
+            .getPendingInvitationByPhone(normalizedPhone);
+        return UserRegistrationResult(user: user, invitationId: invitation?.id);
+      }
       return UserRegistrationResult(user: user);
     }
 
@@ -161,6 +167,22 @@ class UserRegistrationService {
     return normalized;
   }
 
+  String? _firstNonEmpty(
+    String? primary,
+    String? fallback, {
+    bool lowercase = false,
+  }) {
+    final first = primary?.trim();
+    if (first != null && first.isNotEmpty) {
+      return lowercase ? first.toLowerCase() : first;
+    }
+    final second = fallback?.trim();
+    if (second != null && second.isNotEmpty) {
+      return lowercase ? second.toLowerCase() : second;
+    }
+    return null;
+  }
+
   Future<AppUser> _completeExistingUserProfile({
     required AppUserModel existingUser,
     required User firebaseUser,
@@ -169,15 +191,18 @@ class UserRegistrationService {
   }) async {
     final existingPhone = existingUser.phoneNumber?.trim() ?? '';
     if (existingPhone.isNotEmpty) {
-      final normalizedExistingPhone = PhoneNumberUtils.normalizeAndValidate(
+      final normalizedExistingPhone = PhoneNumberUtils.tryNormalize(
         existingPhone,
       );
-      if (normalizedExistingPhone != normalizedPhone) {
+      if (normalizedExistingPhone != null &&
+          normalizedExistingPhone != normalizedPhone) {
         throw StateError(
           'The phone number is already set and cannot be changed.',
         );
       }
-      return existingUser;
+      if (normalizedExistingPhone == normalizedPhone) {
+        return existingUser;
+      }
     }
 
     await _ensurePhoneAvailable(
@@ -185,13 +210,31 @@ class UserRegistrationService {
       currentUid: firebaseUser.uid,
     );
 
+    final existingPublicId = existingUser.publicId.trim().toUpperCase();
+    String? newlyReservedPublicId;
+    final resolvedPublicId = existingPublicId.isNotEmpty
+        ? existingPublicId
+        : (newlyReservedPublicId = await _grihoIdGenerator
+              .generateAndReserve());
+
     final updatedUser = AppUserModel(
       uid: existingUser.uid,
-      publicId: existingUser.publicId,
+      publicId: resolvedPublicId,
       name: normalizedName,
       phoneNumber: normalizedPhone,
-      email: firebaseUser.email ?? existingUser.email,
-      photoUrl: firebaseUser.photoURL ?? existingUser.photoUrl,
+      email: _firstNonEmpty(
+        firebaseUser.email,
+        existingUser.email,
+        lowercase: true,
+      ),
+      photoUrl: _firstNonEmpty(existingUser.photoUrl, firebaseUser.photoURL),
+      nidNumber: existingUser.nidNumber,
+      dateOfBirth: existingUser.dateOfBirth,
+      occupation: existingUser.occupation,
+      gender: existingUser.gender,
+      maritalStatus: existingUser.maritalStatus,
+      nidFrontUrl: existingUser.nidFrontUrl,
+      nidBackUrl: existingUser.nidBackUrl,
       defaultDashboard: existingUser.defaultDashboard,
       availableRoles: existingUser.availableRoles,
       isActive: existingUser.isActive,
@@ -199,8 +242,19 @@ class UserRegistrationService {
       updatedAt: DateTime.now(),
     );
 
-    await _userProfileDataSource.updateUser(updatedUser);
-    return updatedUser;
+    try {
+      await _userProfileDataSource.updateUser(updatedUser);
+      return updatedUser;
+    } catch (_) {
+      if (newlyReservedPublicId != null) {
+        try {
+          await _grihoIdGenerator.releaseReservation(newlyReservedPublicId);
+        } catch (_) {
+          // Preserve the original profile update error.
+        }
+      }
+      rethrow;
+    }
   }
 
   Future<AppUser> _createNewUserWithReservedId({
@@ -218,8 +272,8 @@ class UserRegistrationService {
       publicId: publicId,
       name: name,
       phoneNumber: phoneNumber,
-      email: firebaseUser.email,
-      photoUrl: firebaseUser.photoURL,
+      email: _firstNonEmpty(firebaseUser.email, null, lowercase: true),
+      photoUrl: _firstNonEmpty(firebaseUser.photoURL, null),
       defaultDashboard: defaultDashboard,
       availableRoles: availableRoles,
       isActive: true,

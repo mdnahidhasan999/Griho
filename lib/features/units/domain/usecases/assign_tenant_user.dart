@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../repositories/unit_repository.dart';
 
 class AssignTenantUser {

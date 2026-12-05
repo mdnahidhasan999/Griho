@@ -26,7 +26,7 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
   bool _busy = false;
 
   IconData _icon(String role) {
-    switch (role) {
+    switch (role.trim().toLowerCase()) {
       case 'manager':
         return Iconsax.user_octagon;
       case 'electrician':
@@ -46,6 +46,12 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
     }
     setState(() => _busy = true);
     try {
+      final userId = (profile?.uid ?? '').toString().trim();
+      final role = inv.normalizedRole;
+      if (userId.isEmpty || role.isEmpty) {
+        throw StateError('Invalid user profile or invitation role.');
+      }
+
       final authUser = FirebaseAuth.instance.currentUser;
       await authUser?.reload();
       if (!(FirebaseAuth.instance.currentUser?.emailVerified ?? false)) {
@@ -64,7 +70,7 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
         batch.update(inv.doc.reference, {
           'status': accept ? 'accepted' : 'rejected',
           'accessStatus': accept ? 'active' : 'rejected',
-          'managerUserId': profile.uid,
+          'managerUserId': userId,
           'managerName': profile.name,
           'managerGrihoId': profile.publicId,
           'managerPhone': profile.phoneNumber,
@@ -73,9 +79,9 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
         });
         if (accept && propertyId.isNotEmpty) {
           batch.set(
-            db.collection('managerAccess').doc('${profile.uid}_$propertyId'),
+            db.collection('managerAccess').doc('${userId}_$propertyId'),
             {
-              'userId': profile.uid,
+              'userId': userId,
               'managerName': profile.name,
               'managerGrihoId': profile.publicId,
               'managerPhone': profile.phoneNumber,
@@ -94,7 +100,7 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
         batch.update(inv.doc.reference, {
           'status': accept ? 'accepted' : 'rejected',
           'accessStatus': accept ? 'active' : 'rejected',
-          'staffUserId': profile.uid,
+          'staffUserId': userId,
           'staffName': profile.name,
           'staffGrihoId': profile.publicId,
           'staffPhone': profile.phoneNumber,
@@ -103,15 +109,13 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
         });
         if (accept && propertyId.isNotEmpty) {
           batch.set(
-            db
-                .collection('staffAccess')
-                .doc('${profile.uid}_${propertyId}_${inv.role}'),
+            db.collection('staffAccess').doc('${userId}_${propertyId}_$role'),
             {
-              'userId': profile.uid,
+              'userId': userId,
               'staffName': profile.name,
               'staffGrihoId': profile.publicId,
               'staffPhone': profile.phoneNumber,
-              'staffRole': inv.role,
+              'staffRole': role,
               'ownerId': ownerId,
               'propertyId': propertyId,
               'propertyName': data['propertyName'] ?? 'Assigned Building',
@@ -126,11 +130,17 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
       }
 
       if (accept) {
-        final roles = List<String>.from(profile.availableRoles ?? const []);
-        if (!roles.contains(inv.role)) {
-          batch.update(db.collection('users').doc(profile.uid), {
-            'availableRoles': FieldValue.arrayUnion([inv.role]),
-            if (roles.isEmpty) 'defaultDashboard': inv.role,
+        final rawRoles = List<String>.from(
+          profile.availableRoles ?? const <String>[],
+        );
+        final normalizedRoles = rawRoles
+            .map((r) => r.trim().toLowerCase())
+            .where((r) => r.isNotEmpty)
+            .toSet();
+        if (!normalizedRoles.contains(role)) {
+          batch.update(db.collection('users').doc(userId), {
+            'availableRoles': FieldValue.arrayUnion([role]),
+            if (normalizedRoles.isEmpty) 'defaultDashboard': role,
             'updatedAt': FieldValue.serverTimestamp(),
           });
         }
@@ -147,7 +157,7 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
       if (accept) {
         GrihoFeedback.showSuccess(
           context,
-          'You are now ${WorkInvitation.roleLabel(inv.role)} of${inv.propertyName}.',
+          'You are now ${WorkInvitation.roleLabel(role)} of ${inv.propertyName}.',
         );
       } else {
         GrihoFeedback.showWarning(context, 'Invitation declined.');
@@ -188,7 +198,7 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
       body: RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(pendingWorkInvitationsProvider);
-          ref.invalidate(recipientInvitationsProvider);
+          ref.invalidate(recipientPendingInvitationsProvider);
         },
         child: isLoading
             ? const GrihoLoadingView(message: 'Loading invitations...')
@@ -222,58 +232,69 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
                     ),
                     const SizedBox(height: 10),
                     for (final lease in leaseList)
-                      Card(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
+                      Builder(
+                        builder: (context) {
+                          final inviteKey = lease.token.trim().isNotEmpty
+                              ? lease.token.trim()
+                              : lease.id.trim();
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  CircleAvatar(
-                                    backgroundColor:
-                                        theme.colorScheme.primaryContainer,
-                                    child: Icon(
-                                      Iconsax.buildings_2,
-                                      size: 20,
-                                      color: theme.colorScheme.primary,
-                                    ),
+                                  Row(
+                                    children: [
+                                      CircleAvatar(
+                                        backgroundColor:
+                                            theme.colorScheme.primaryContainer,
+                                        child: Icon(
+                                          Iconsax.buildings_2,
+                                          size: 20,
+                                          color: theme.colorScheme.primary,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              lease.propertyName ??
+                                                  'Residency Offer',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w900,
+                                                fontSize: 15,
+                                              ),
+                                            ),
+                                            Text(
+                                              'Unit ${lease.unitNumber ?? lease.unitName ?? ''} • ৳${lease.rentAmount.toStringAsFixed(0)} / mo',
+                                              style: theme.textTheme.bodySmall,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          lease.propertyName ??
-                                              'Residency Offer',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w900,
-                                            fontSize: 15,
+                                  const SizedBox(height: 12),
+                                  GrihoPrimaryButton(
+                                    label: 'Review & Respond',
+                                    icon: Iconsax.arrow_right_3,
+                                    onPressed: inviteKey.isEmpty
+                                        ? null
+                                        : () => context.push(
+                                            RouteNames.tenantInvitationPath(
+                                              inviteKey,
+                                            ),
                                           ),
-                                        ),
-                                        Text(
-                                          'Unit ${lease.unitNumber ?? lease.unitName ?? ''} • ৳${lease.rentAmount.toStringAsFixed(0)} / mo',
-                                          style: theme.textTheme.bodySmall,
-                                        ),
-                                      ],
-                                    ),
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 12),
-                              GrihoPrimaryButton(
-                                label: 'Review & Respond',
-                                icon: Iconsax.arrow_right_3,
-                                onPressed: () => context.push(
-                                  RouteNames.tenantInvitationPath(lease.token),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                            ),
+                          );
+                        },
                       ),
                     const SizedBox(height: 10),
                   ],
@@ -299,7 +320,7 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
                                     backgroundColor:
                                         theme.colorScheme.secondaryContainer,
                                     child: Icon(
-                                      _icon(inv.role),
+                                      _icon(inv.normalizedRole),
                                       size: 20,
                                       color: theme
                                           .colorScheme
@@ -313,7 +334,9 @@ class _MyInvitationsScreenState extends ConsumerState<MyInvitationsScreen> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          WorkInvitation.roleLabel(inv.role),
+                                          WorkInvitation.roleLabel(
+                                            inv.normalizedRole,
+                                          ),
                                           style: const TextStyle(
                                             fontWeight: FontWeight.w900,
                                             fontSize: 15,

@@ -34,11 +34,11 @@ class CreateMonthlyRent {
       throw ArgumentError('Rent rate ID cannot be empty.');
     }
 
-    if (request.monthlyRate <= 0) {
+    if (!request.monthlyRate.isFinite || request.monthlyRate <= 0) {
       throw ArgumentError('Monthly rent rate must be greater than zero.');
     }
 
-    if (request.amount <= 0) {
+    if (!request.amount.isFinite || request.amount <= 0) {
       throw ArgumentError('Rent amount must be greater than zero.');
     }
 
@@ -96,6 +96,30 @@ class CreateMonthlyRent {
       );
     }
 
-    return _repository.createMonthlyRent(request);
+    final trimmedTenantUserId = request.tenantUserId?.trim();
+
+    return _repository.createMonthlyRent(
+      CreateMonthlyRentRequest(
+        ownerId: ownerId,
+        propertyId: propertyId,
+        unitId: unitId,
+        tenantId: tenantId,
+        tenantUserId:
+            (trimmedTenantUserId == null || trimmedTenantUserId.isEmpty)
+            ? null
+            : trimmedTenantUserId,
+        rentRateId: rentRateId,
+        monthlyRate: request.monthlyRate,
+        amount: request.amount,
+        chargeableDays: request.chargeableDays,
+        daysInBillingPeriod: request.daysInBillingPeriod,
+        chargePeriodStart: request.chargePeriodStart,
+        chargePeriodEnd: request.chargePeriodEnd,
+        billingPeriodStart: request.billingPeriodStart,
+        billingPeriodEnd: request.billingPeriodEnd,
+        dueDate: request.dueDate,
+        status: request.status,
+      ),
+    );
   }
 }

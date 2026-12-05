@@ -6,13 +6,16 @@ import 'tenancy_billing_period_resolver.dart';
 class MonthlyRentGenerationResult {
   final List<MonthlyRentCalculation> calculations;
 
-  const MonthlyRentGenerationResult({required this.calculations});
+  MonthlyRentGenerationResult({
+    required List<MonthlyRentCalculation> calculations,
+  }) : calculations = List.unmodifiable(calculations);
 
   double get totalAmount {
-    return calculations.fold<double>(
+    final sum = calculations.fold<double>(
       0,
       (total, calculation) => total + calculation.amount,
     );
+    return (sum * 100).round() / 100;
   }
 
   int get totalChargeableDays {
@@ -55,7 +58,7 @@ class MonthlyRentGenerationCalculator {
     );
 
     if (tenancyPeriod == null) {
-      return const MonthlyRentGenerationResult(calculations: []);
+      return MonthlyRentGenerationResult(calculations: const []);
     }
 
     final rateSegments = _rateSegmentResolver.resolve(

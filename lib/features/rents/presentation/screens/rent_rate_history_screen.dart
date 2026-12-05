@@ -17,7 +17,26 @@ class RentRateHistoryScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final unitAsync = ref.watch(unitByIdProvider(unitId));
+    final normalizedUnitId = unitId.trim();
+
+    if (normalizedUnitId.isEmpty) {
+      return Scaffold(
+        backgroundColor: theme.colorScheme.surface,
+        appBar: AppBar(title: const Text('Rent Rate History')),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: GrihoStatusState(
+              icon: Iconsax.home_2,
+              title: 'Unit Not Found',
+              subtitle: 'Unit information could not be found.',
+            ),
+          ),
+        ),
+      );
+    }
+
+    final unitAsync = ref.watch(unitByIdProvider(normalizedUnitId));
 
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
@@ -32,7 +51,8 @@ class RentRateHistoryScreen extends ConsumerWidget {
               title: 'Unable to load unit',
               subtitle: error.toString(),
               actionLabel: 'Retry',
-              onAction: () => ref.invalidate(unitByIdProvider(unitId)),
+              onAction: () =>
+                  ref.invalidate(unitByIdProvider(normalizedUnitId)),
             ),
           ),
         ),
@@ -50,8 +70,22 @@ class RentRateHistoryScreen extends ConsumerWidget {
             );
           }
 
+          final normalizedPropertyId = unit.propertyId.trim();
+          if (normalizedPropertyId.isEmpty) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: GrihoStatusState(
+                  icon: Iconsax.buildings_2,
+                  title: 'Property Not Found',
+                  subtitle: 'Property information could not be found.',
+                ),
+              ),
+            );
+          }
+
           final propertyAsync = ref.watch(
-            propertyByIdProvider(unit.propertyId),
+            propertyByIdProvider(normalizedPropertyId),
           );
 
           return propertyAsync.when(
@@ -65,8 +99,9 @@ class RentRateHistoryScreen extends ConsumerWidget {
                   title: 'Unable to load property',
                   subtitle: error.toString(),
                   actionLabel: 'Retry',
-                  onAction: () =>
-                      ref.invalidate(propertyByIdProvider(unit.propertyId)),
+                  onAction: () => ref.invalidate(
+                    propertyByIdProvider(normalizedPropertyId),
+                  ),
                 ),
               ),
             ),
@@ -107,12 +142,20 @@ class RentRateHistoryScreen extends ConsumerWidget {
                   ),
                 ),
                 data: (history) {
+                  final sortedHistory = [
+                    ...history,
+                  ]..sort((a, b) => b.effectiveFrom.compareTo(a.effectiveFrom));
+
                   return _HistoryBody(
                     unitNumber: unit.unitNumber,
                     floorNumber: unit.floorNumber,
                     propertyName: property.name,
-                    history: history,
+                    history: sortedHistory,
                     onRefresh: () async {
+                      ref.invalidate(unitByIdProvider(normalizedUnitId));
+                      ref.invalidate(
+                        propertyByIdProvider(normalizedPropertyId),
+                      );
                       ref.invalidate(historyProvider);
                       await ref.read(historyProvider.future);
                     },
@@ -277,6 +320,13 @@ class _RentRateCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isCurrent = rate.effectiveTo == null;
+    final inclusiveEnd = rate.effectiveTo == null
+        ? null
+        : DateTime(
+            rate.effectiveTo!.year,
+            rate.effectiveTo!.month,
+            rate.effectiveTo!.day,
+          ).subtract(const Duration(days: 1));
 
     return Container(
       decoration: BoxDecoration(
@@ -337,8 +387,9 @@ class _RentRateCard extends StatelessWidget {
           _DetailRow(
             icon: Iconsax.calendar_1,
             label: 'Effective Range',
-            value:
-                '${formatRentDate(rate.effectiveFrom)} → ${rate.effectiveTo == null ? 'Ongoing' : formatRentDate(rate.effectiveTo!)}',
+            value: inclusiveEnd == null
+                ? '${formatRentDate(rate.effectiveFrom)} → Ongoing'
+                : '${formatRentDate(rate.effectiveFrom)} → ${formatRentDate(inclusiveEnd)}',
           ),
           const SizedBox(height: 6),
           _DetailRow(

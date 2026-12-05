@@ -12,6 +12,15 @@ typedef TeamDocSnapshot = QueryDocumentSnapshot<TeamJsonMap>;
 
 String _s(Object? v) => (v ?? '').toString().trim();
 
+String _resolveRole(String? fixedRole, Object? rawRole) {
+  final fixed = _s(fixedRole);
+  if (fixed.isNotEmpty) {
+    return fixed;
+  }
+  final parsed = _s(rawRole);
+  return parsed.isNotEmpty ? parsed : 'staff';
+}
+
 /// একজন টিম সদস্য (ম্যানেজার / কেয়ারটেকার / ইলেক্ট্রিশিয়ান) অথবা পেন্ডিং আমন্ত্রণ।
 class TeamMember {
   const TeamMember({
@@ -78,7 +87,7 @@ class TeamMember {
       userId: _s(d['userId']),
       name: name.isEmpty ? 'Unnamed' : name,
       contact: contact,
-      role: fixedRole ?? _s(d['staffRole']),
+      role: _resolveRole(fixedRole, d['staffRole']),
       propertyId: _s(d['propertyId']),
       propertyName: _s(d['propertyName']).isEmpty
           ? 'Building'
@@ -100,7 +109,7 @@ class TeamMember {
           ? name
           : (identifier.isNotEmpty ? identifier : 'Invited user'),
       contact: identifier,
-      role: fixedRole ?? _s(d['staffRole']),
+      role: _resolveRole(fixedRole, d['staffRole']),
       propertyId: _s(d['propertyId']),
       propertyName: _s(d['propertyName']).isEmpty
           ? 'Building'
@@ -175,8 +184,8 @@ Stream<List<TeamMember>> _accessStream(
   String? fixedRole,
 ) {
   ref.watch(authStateProvider);
-  final uid = FirebaseAuth.instance.currentUser?.uid;
-  if (uid == null) {
+  final uid = _s(FirebaseAuth.instance.currentUser?.uid);
+  if (uid.isEmpty) {
     return Stream.value(const <TeamMember>[]);
   }
   return FirebaseFirestore.instance
@@ -195,8 +204,8 @@ Stream<List<TeamMember>> _pendingStream(
   String? fixedRole,
 ) {
   ref.watch(authStateProvider);
-  final uid = FirebaseAuth.instance.currentUser?.uid;
-  if (uid == null) {
+  final uid = _s(FirebaseAuth.instance.currentUser?.uid);
+  if (uid.isEmpty) {
     return Stream.value(const <TeamMember>[]);
   }
   return FirebaseFirestore.instance
@@ -232,8 +241,8 @@ final ownerWorkOrdersProvider = StreamProvider.autoDispose<List<WorkOrder>>((
   ref,
 ) {
   ref.watch(authStateProvider);
-  final uid = FirebaseAuth.instance.currentUser?.uid;
-  if (uid == null) {
+  final uid = _s(FirebaseAuth.instance.currentUser?.uid);
+  if (uid.isEmpty) {
     return Stream.value(const <WorkOrder>[]);
   }
   return FirebaseFirestore.instance

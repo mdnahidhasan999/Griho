@@ -100,12 +100,18 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
           ),
         ),
         data: (properties) {
-          final activeProperties = properties
-              .where((property) => property.status == PropertyStatus.active)
-              .toList();
+          final activeProperties = List<Property>.unmodifiable(
+            properties.where(
+              (property) => property.status == PropertyStatus.active,
+            ),
+          );
 
-          if (_selectedPropertyId != null &&
-              !activeProperties.any((p) => p.id == _selectedPropertyId)) {
+          final normalizedSelectedPropertyId = _selectedPropertyId?.trim();
+          if (normalizedSelectedPropertyId != null &&
+              normalizedSelectedPropertyId.isNotEmpty &&
+              !activeProperties.any(
+                (p) => p.id.trim() == normalizedSelectedPropertyId,
+              )) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (!mounted) {
                 return;
@@ -196,6 +202,7 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
 
   Widget _buildTenantHeaderCard(Tenant tenant) {
     final theme = Theme.of(context);
+    final email = tenant.email?.trim() ?? '';
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -250,8 +257,7 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
                     ),
                   ],
                 ),
-                if (tenant.email != null &&
-                    tenant.email!.trim().isNotEmpty) ...[
+                if (email.isNotEmpty) ...[
                   const SizedBox(height: 3),
                   Row(
                     children: [
@@ -263,7 +269,7 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          tenant.email!,
+                          email,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall?.copyWith(
@@ -368,12 +374,12 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
   }
 
   Property? _getSelectedProperty(List<Property> properties) {
-    final selectedPropertyId = _selectedPropertyId;
-    if (selectedPropertyId == null) {
+    final selectedPropertyId = _selectedPropertyId?.trim();
+    if (selectedPropertyId == null || selectedPropertyId.isEmpty) {
       return null;
     }
     for (final property in properties) {
-      if (property.id == selectedPropertyId) {
+      if (property.id.trim() == selectedPropertyId) {
         return property;
       }
     }
@@ -381,7 +387,7 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
   }
 
   Widget _buildUnitSection(Property property) {
-    final propertyId = property.id;
+    final propertyId = property.id.trim();
     final unitsAsync = ref.watch(propertyUnitsProvider(propertyId));
 
     return unitsAsync.when(
@@ -397,9 +403,9 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
         onAction: () => ref.invalidate(propertyUnitsProvider(propertyId)),
       ),
       data: (units) {
-        final availableUnits = units
-            .where((unit) => unit.status == UnitStatus.available)
-            .toList();
+        final availableUnits = List<Unit>.unmodifiable(
+          units.where((unit) => unit.status == UnitStatus.available),
+        );
 
         if (availableUnits.isEmpty) {
           return const GrihoStatusState(
@@ -423,14 +429,17 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
         if (_isSubmitting || unitId == null) {
           return;
         }
-        final selected = units.where((u) => u.id == unitId).firstOrNull;
+        final selected = units
+            .where((u) => u.id.trim() == unitId.trim())
+            .firstOrNull;
         if (selected != null) {
           setState(() => _selectedUnit = selected);
         }
       },
       child: Column(
         children: units.map((unit) {
-          final isSelected = _selectedUnit?.id == unit.id;
+          final isSelected = _selectedUnit?.id.trim() == unit.id.trim();
+          final customName = unit.name?.trim() ?? '';
 
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -468,8 +477,8 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              unit.name?.trim().isNotEmpty == true
-                                  ? unit.name!
+                              customName.isNotEmpty
+                                  ? customName
                                   : 'Unit ${unit.unitNumber}',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
@@ -533,7 +542,7 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
       onChanged: (_) => setState(() {}),
       validator: (val) {
         final amount = double.tryParse(val?.trim() ?? '');
-        if (amount == null || amount <= 0) {
+        if (amount == null || !amount.isFinite || amount <= 0) {
           return 'Please enter a valid monthly rent amount.';
         }
         return null;
@@ -547,7 +556,7 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
       return null;
     }
     final amount = double.tryParse(value);
-    if (amount == null || amount <= 0) {
+    if (amount == null || !amount.isFinite || amount <= 0) {
       return null;
     }
     return amount;
@@ -561,6 +570,9 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
   }
 
   Future<void> _confirmStartNewTenancy({required Property property}) async {
+    if (_isSubmitting) {
+      return;
+    }
     FocusScope.of(context).unfocus();
     final unit = _selectedUnit;
     if (unit == null) {
@@ -648,14 +660,20 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
     required Unit unit,
     required double amount,
   }) async {
+    if (_isSubmitting) {
+      return;
+    }
     setState(() => _isSubmitting = true);
+
+    final normalizedPropertyId = property.id.trim();
+    final normalizedUnitId = unit.id.trim();
 
     final startedTenant = await ref
         .read(tenantControllerProvider.notifier)
         .startNewTenancy(
-          tenantId: widget.tenant.id,
-          propertyId: property.id,
-          unitId: unit.id,
+          tenantId: widget.tenant.id.trim(),
+          propertyId: normalizedPropertyId,
+          unitId: normalizedUnitId,
           amount: amount,
         );
 
@@ -676,8 +694,8 @@ class _StartNewTenancyScreenState extends ConsumerState<StartNewTenancyScreen> {
     }
 
     ref.invalidate(currentOwnerPropertiesProvider);
-    ref.invalidate(propertyUnitsProvider(property.id));
-    ref.invalidate(propertyTenantsProvider(property.id));
+    ref.invalidate(propertyUnitsProvider(normalizedPropertyId));
+    ref.invalidate(propertyTenantsProvider(normalizedPropertyId));
     ref.invalidate(ownerTenantsProvider);
 
     GrihoFeedback.showSuccess(context, 'New tenancy started successfully.');

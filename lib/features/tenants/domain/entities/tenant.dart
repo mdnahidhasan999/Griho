@@ -51,7 +51,7 @@ class Tenant {
   // Tenant tenancy confirm করেছে কি না
   final TenantConfirmationStatus confirmationStatus;
 
-  // বর্তমান tenancy কবে শুরু হয়েছে
+  // বর্তমান tenancy কবে শুরু হয়েছে
   //
   // Existing tenant records-এ এই field না থাকলে null হবে।
   final DateTime? tenancyStartedAt;
@@ -84,7 +84,7 @@ class Tenant {
   Tenant copyWith({
     String? id,
     String? ownerId,
-    String? userId,
+    Object? userId = _keep,
     String? propertyId,
     String? unitId,
     String? name,
@@ -105,28 +105,25 @@ class Tenant {
     return Tenant(
       id: id ?? this.id,
       ownerId: ownerId ?? this.ownerId,
-      userId: userId ?? this.userId,
-
+      userId: identical(userId, _keep)
+          ? this.userId
+          : (userId is String ? userId : null),
       propertyId: propertyId ?? this.propertyId,
       unitId: unitId ?? this.unitId,
-
       name: name ?? this.name,
       phone: phone ?? this.phone,
-
-      email: email == _keep ? this.email : email as String?,
-
-      nidNumber: nidNumber == _keep ? this.nidNumber : nidNumber as String?,
-
+      email: identical(email, _keep)
+          ? this.email
+          : (email is String ? email : null),
+      nidNumber: identical(nidNumber, _keep)
+          ? this.nidNumber
+          : (nidNumber is String ? nidNumber : null),
       status: status ?? this.status,
-
       accountStatus: accountStatus ?? this.accountStatus,
-
       confirmationStatus: confirmationStatus ?? this.confirmationStatus,
-
-      tenancyStartedAt: tenancyStartedAt == _keep
+      tenancyStartedAt: identical(tenancyStartedAt, _keep)
           ? this.tenancyStartedAt
-          : tenancyStartedAt as DateTime?,
-
+          : (tenancyStartedAt is DateTime ? tenancyStartedAt : null),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

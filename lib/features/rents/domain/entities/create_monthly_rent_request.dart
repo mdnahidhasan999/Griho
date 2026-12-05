@@ -57,5 +57,6 @@ class CreateMonthlyRentRequest {
     this.status = MonthlyRentStatus.unpaid,
   });
 
-  double get prorationFactor => chargeableDays / daysInBillingPeriod;
+  double get prorationFactor =>
+      daysInBillingPeriod > 0 ? chargeableDays / daysInBillingPeriod : 0.0;
 }

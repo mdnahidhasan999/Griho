@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../../../rents/domain/entities/generate_monthly_rent_request.dart';
 import '../../../rents/domain/entities/monthly_rent.dart';
 import '../../../rents/domain/usecases/generate_monthly_rent.dart';
@@ -36,25 +37,38 @@ class GenerateMonthlyCharges {
       throw ArgumentError('Property ID cannot be empty.');
     }
 
-    if (!billingPeriodEnd.isAfter(billingPeriodStart)) {
+    final normalizedPeriodStart = _normalizeMonthStart(billingPeriodStart);
+    final normalizedPeriodEnd = _normalizeMonthStart(billingPeriodEnd);
+
+    if (!normalizedPeriodEnd.isAfter(normalizedPeriodStart)) {
       throw ArgumentError(
         'Billing period end must be after billing period start.',
       );
     }
 
-    if (dueDate.isBefore(billingPeriodStart)) {
+    final normalizedDueDate = _dateOnly(dueDate);
+
+    if (normalizedDueDate.isBefore(normalizedPeriodStart)) {
       throw ArgumentError(
         'Due date cannot be before the billing period starts.',
       );
     }
 
+    if (tenancyTargets.isEmpty) {
+      return GenerateMonthlyChargesResult.empty;
+    }
+
     final generatedRents = <MonthlyRent>[];
+    final billTargets = <MonthlyBillTarget>[];
 
-    if (generateRent) {
-      for (final target in tenancyTargets) {
-        final unitId = target.unitId.trim();
-        final tenantId = target.tenantId.trim();
+    for (final target in tenancyTargets) {
+      final floorId = target.floorId.trim();
+      final unitId = target.unitId.trim();
+      final tenantId = target.tenantId.trim();
+      final tenantUserId = _normalizeOptionalId(target.tenantUserId);
+      final tenancyHistoryId = _normalizeOptionalId(target.tenancyHistoryId);
 
+      if (generateRent) {
         if (unitId.isEmpty) {
           throw ArgumentError(
             'Unit ID cannot be empty in tenancy billing target.',
@@ -72,10 +86,10 @@ class GenerateMonthlyCharges {
           propertyId: normalizedPropertyId,
           unitId: unitId,
           tenantId: tenantId,
-          tenantUserId: target.tenantUserId?.trim(),
-          billingPeriodStart: billingPeriodStart,
-          billingPeriodEnd: billingPeriodEnd,
-          dueDate: dueDate,
+          tenantUserId: tenantUserId,
+          billingPeriodStart: normalizedPeriodStart,
+          billingPeriodEnd: normalizedPeriodEnd,
+          dueDate: normalizedDueDate,
           tenancyStart: target.tenancyStart,
           tenancyEnd: target.tenancyEnd,
         );
@@ -83,26 +97,25 @@ class GenerateMonthlyCharges {
         final rents = await _generateMonthlyRent(rentRequest);
         generatedRents.addAll(rents);
       }
-    }
 
-    final billTargets = <MonthlyBillTarget>[
-      for (final target in tenancyTargets)
+      billTargets.add(
         MonthlyBillTarget(
-          floorId: target.floorId.trim(),
-          unitId: target.unitId.trim(),
-          tenantId: target.tenantId.trim(),
-          tenantUserId: target.tenantUserId?.trim(),
-          tenancyHistoryId: target.tenancyHistoryId,
+          floorId: floorId,
+          unitId: unitId,
+          tenantId: tenantId,
+          tenantUserId: tenantUserId,
+          tenancyHistoryId: tenancyHistoryId,
         ),
-    ];
+      );
+    }
 
     final generatedBills = await _generateMonthlyBills(
       ownerId: normalizedOwnerId,
       propertyId: normalizedPropertyId,
       targets: billTargets,
-      billingPeriodStart: billingPeriodStart,
-      billingPeriodEnd: billingPeriodEnd,
-      dueDate: dueDate,
+      billingPeriodStart: normalizedPeriodStart,
+      billingPeriodEnd: normalizedPeriodEnd,
+      dueDate: normalizedDueDate,
       onlyValueType: onlyBillValueType,
     );
 
@@ -110,5 +123,19 @@ class GenerateMonthlyCharges {
       generatedRents: generatedRents,
       generatedBills: generatedBills,
     );
+  }
+
+  DateTime _normalizeMonthStart(DateTime date) =>
+      DateTime(date.year, date.month, 1);
+
+  DateTime _dateOnly(DateTime date) =>
+      DateTime(date.year, date.month, date.day);
+
+  String? _normalizeOptionalId(String? value) {
+    final normalized = value?.trim();
+    if (normalized == null || normalized.isEmpty) {
+      return null;
+    }
+    return normalized;
   }
 }

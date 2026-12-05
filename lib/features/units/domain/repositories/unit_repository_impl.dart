@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../../data/datasources/unit_datasource.dart';
 import '../../data/models/unit_model.dart';
 import '../../domain/entities/create_unit_request.dart';
@@ -23,8 +24,9 @@ class UnitRepositoryImpl implements UnitRepository {
   // ============================================================
 
   @override
-  Future<List<Unit>> getUnitsByPropertyId(String propertyId) {
-    return _dataSource.getUnitsByPropertyId(propertyId);
+  Future<List<Unit>> getUnitsByPropertyId(String propertyId) async {
+    final units = await _dataSource.getUnitsByPropertyId(propertyId);
+    return List<Unit>.unmodifiable(units);
   }
 
   // ============================================================
@@ -35,11 +37,12 @@ class UnitRepositoryImpl implements UnitRepository {
   Future<List<Unit>> getUnitsByFloor({
     required String propertyId,
     required int floorNumber,
-  }) {
-    return _dataSource.getUnitsByFloor(
+  }) async {
+    final units = await _dataSource.getUnitsByFloor(
       propertyId: propertyId,
       floorNumber: floorNumber,
     );
+    return List<Unit>.unmodifiable(units);
   }
 
   // ============================================================
@@ -47,8 +50,13 @@ class UnitRepositoryImpl implements UnitRepository {
   // ============================================================
 
   @override
-  Future<List<Unit>> getOccupiedUnitsByProperty({required String propertyId}) {
-    return _dataSource.getOccupiedUnitsByProperty(propertyId: propertyId);
+  Future<List<Unit>> getOccupiedUnitsByProperty({
+    required String propertyId,
+  }) async {
+    final units = await _dataSource.getOccupiedUnitsByProperty(
+      propertyId: propertyId,
+    );
+    return List<Unit>.unmodifiable(units);
   }
 
   // ============================================================
@@ -59,11 +67,12 @@ class UnitRepositoryImpl implements UnitRepository {
   Future<List<Unit>> getOccupiedUnitsByFloor({
     required String propertyId,
     required int floorNumber,
-  }) {
-    return _dataSource.getOccupiedUnitsByFloor(
+  }) async {
+    final units = await _dataSource.getOccupiedUnitsByFloor(
       propertyId: propertyId,
       floorNumber: floorNumber,
     );
+    return List<Unit>.unmodifiable(units);
   }
 
   // ============================================================
@@ -81,18 +90,7 @@ class UnitRepositoryImpl implements UnitRepository {
 
   @override
   Future<Unit> updateUnit(Unit unit) {
-    final model = UnitModel(
-      id: unit.id,
-      propertyId: unit.propertyId,
-      floorNumber: unit.floorNumber,
-      unitNumber: unit.unitNumber,
-      name: unit.name,
-      status: unit.status,
-      tenantUserId: unit.tenantUserId,
-      createdAt: unit.createdAt,
-      updatedAt: unit.updatedAt,
-    );
-
+    final model = UnitModel.fromEntity(unit);
     return _dataSource.updateUnit(model);
   }
 

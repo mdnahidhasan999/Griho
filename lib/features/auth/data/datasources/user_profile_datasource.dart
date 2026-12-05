@@ -1,10 +1,20 @@
+// noinspection SpellCheckingInspection
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../../../core/utils/phone_number_utils.dart';
 import '../models/app_user_model.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
 class UserProfileDataSource {
+  static const Set<String> _allowedRoles = {
+    'owner',
+    'tenant',
+    'manager',
+    'caretaker',
+    'electrician',
+  };
+
   final FirebaseFirestore _firestore;
 
   UserProfileDataSource({FirebaseFirestore? firestore})
@@ -18,6 +28,57 @@ class UserProfileDataSource {
 
   CollectionReference<JsonMap> get _publicIdsCollection =>
       _firestore.collection('public_ids');
+
+  String? _normalizeOptional(String? value, {bool lowercase = false}) {
+    final trimmed = value?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      return null;
+    }
+    return lowercase ? trimmed.toLowerCase() : trimmed;
+  }
+
+  String _normalizePublicId(String? value) {
+    final cleaned = value?.trim().toUpperCase() ?? '';
+    if (cleaned.isEmpty || cleaned.contains('/')) {
+      return '';
+    }
+    return cleaned;
+  }
+
+  void _addLookupWritesToBatch({
+    required WriteBatch batch,
+    required AppUserModel user,
+  }) {
+    final normalizedPhone = PhoneNumberUtils.tryNormalize(user.phoneNumber);
+    final normalizedPublicId = _normalizePublicId(user.publicId);
+    final normalizedName = user.name.trim();
+    final normalizedEmail = _normalizeOptional(user.email, lowercase: true);
+
+    if (normalizedPhone != null) {
+      batch.set(_phoneLookupsCollection.doc(normalizedPhone), {
+        'phoneNumber': normalizedPhone,
+        'uid': user.uid,
+        'publicId': normalizedPublicId,
+        'name': normalizedName,
+        'email': normalizedEmail,
+        'createdAt': Timestamp.fromDate(user.createdAt),
+        'updatedAt': Timestamp.fromDate(user.updatedAt),
+      }, SetOptions(merge: true));
+    }
+
+    if (normalizedPublicId.isNotEmpty) {
+      batch.set(_publicIdsCollection.doc(normalizedPublicId), {
+        'publicId': normalizedPublicId,
+        'uid': user.uid,
+        'createdBy': user.uid,
+        'name': normalizedName,
+        'phoneNumber': normalizedPhone,
+        'email': normalizedEmail,
+        'createdAt': Timestamp.fromDate(user.createdAt),
+        'updatedAt': Timestamp.fromDate(user.updatedAt),
+      }, SetOptions(merge: true));
+    }
+  }
 
   Future<AppUserModel?> getUserByUid(String uid) async {
     final normalizedUid = uid.trim();
@@ -35,85 +96,31 @@ class UserProfileDataSource {
   }
 
   Future<void> createUser(AppUserModel user) async {
-    final userDocument = _usersCollection.doc(user.uid);
+    final normalizedUid = user.uid.trim();
+    if (normalizedUid.isEmpty) {
+      throw ArgumentError('User UID cannot be empty.');
+    }
+
+    final userDocument = _usersCollection.doc(normalizedUid);
     final batch = _firestore.batch();
 
     batch.set(userDocument, user.toFirestore());
-
-    final phoneNumber = user.phoneNumber?.trim();
-
-    if (phoneNumber != null && phoneNumber.isNotEmpty) {
-      final phoneLookupDocument = _phoneLookupsCollection.doc(phoneNumber);
-
-      batch.set(phoneLookupDocument, {
-        'phoneNumber': phoneNumber,
-        'uid': user.uid,
-        'publicId': user.publicId,
-        'name': user.name,
-        'email': user.email,
-        'createdAt': Timestamp.fromDate(user.createdAt),
-        'updatedAt': Timestamp.fromDate(user.updatedAt),
-      }, SetOptions(merge: true));
-    }
-
-    final publicId = user.publicId.trim();
-
-    if (publicId.isNotEmpty) {
-      final publicIdDocument = _publicIdsCollection.doc(publicId);
-
-      batch.set(publicIdDocument, {
-        'publicId': publicId,
-        'uid': user.uid,
-        'createdBy': user.uid,
-        'name': user.name,
-        'phoneNumber': phoneNumber,
-        'email': user.email,
-        'createdAt': Timestamp.fromDate(user.createdAt),
-        'updatedAt': Timestamp.fromDate(user.updatedAt),
-      }, SetOptions(merge: true));
-    }
+    _addLookupWritesToBatch(batch: batch, user: user);
 
     await batch.commit();
   }
 
   Future<void> updateUser(AppUserModel user) async {
-    final userDocument = _usersCollection.doc(user.uid);
+    final normalizedUid = user.uid.trim();
+    if (normalizedUid.isEmpty) {
+      throw ArgumentError('User UID cannot be empty.');
+    }
+
+    final userDocument = _usersCollection.doc(normalizedUid);
     final batch = _firestore.batch();
 
     batch.update(userDocument, user.toFirestore());
-
-    final phoneNumber = user.phoneNumber?.trim();
-
-    if (phoneNumber != null && phoneNumber.isNotEmpty) {
-      final phoneLookupDocument = _phoneLookupsCollection.doc(phoneNumber);
-
-      batch.set(phoneLookupDocument, {
-        'phoneNumber': phoneNumber,
-        'uid': user.uid,
-        'publicId': user.publicId,
-        'name': user.name,
-        'email': user.email,
-        'createdAt': Timestamp.fromDate(user.createdAt),
-        'updatedAt': Timestamp.fromDate(user.updatedAt),
-      }, SetOptions(merge: true));
-    }
-
-    final publicId = user.publicId.trim();
-
-    if (publicId.isNotEmpty) {
-      final publicIdDocument = _publicIdsCollection.doc(publicId);
-
-      batch.set(publicIdDocument, {
-        'publicId': publicId,
-        'uid': user.uid,
-        'createdBy': user.uid,
-        'name': user.name,
-        'phoneNumber': phoneNumber,
-        'email': user.email,
-        'createdAt': Timestamp.fromDate(user.createdAt),
-        'updatedAt': Timestamp.fromDate(user.updatedAt),
-      }, SetOptions(merge: true));
-    }
+    _addLookupWritesToBatch(batch: batch, user: user);
 
     await batch.commit();
   }
@@ -128,31 +135,37 @@ class UserProfileDataSource {
     required String? photoUrl,
     String? nidNumber,
   }) async {
-    final userDocument = _usersCollection.doc(uid);
+    final normalizedUid = uid.trim();
+    if (normalizedUid.isEmpty) {
+      throw ArgumentError('User ID cannot be empty.');
+    }
+
+    final normalizedName = name.trim();
+    final normalizedEmail = _normalizeOptional(email, lowercase: true);
+    final normalizedPhotoUrl = _normalizeOptional(photoUrl);
+    final normalizedNid = _normalizeOptional(nidNumber);
+
+    final userDocument = _usersCollection.doc(normalizedUid);
 
     await userDocument.update({
-      'name': name,
-      'email': email,
-      'photoUrl': photoUrl,
-      'nidNumber': nidNumber,
+      'name': normalizedName,
+      'email': normalizedEmail,
+      'photoUrl': normalizedPhotoUrl,
+      'nidNumber': normalizedNid,
       'updatedAt': FieldValue.serverTimestamp(),
     });
 
     try {
-      final normalizedEmail = email?.trim();
-      final normalizedNid = nidNumber?.trim();
-
       final JsonMap contact = {
-        if (normalizedEmail != null && normalizedEmail.isNotEmpty)
-          'email': normalizedEmail.toLowerCase(),
-        if (normalizedNid != null && normalizedNid.isNotEmpty)
-          'nidNumber': normalizedNid,
+        if (normalizedEmail != null) 'email': normalizedEmail,
+        if (normalizedNid != null) 'nidNumber': normalizedNid,
       };
 
       if (contact.isNotEmpty) {
         final linkedTenants = await _firestore
             .collection('tenants')
-            .where('userId', isEqualTo: uid)
+            .where('userId', isEqualTo: normalizedUid)
+            .limit(50)
             .get();
 
         if (linkedTenants.docs.isNotEmpty) {
@@ -172,33 +185,38 @@ class UserProfileDataSource {
 
     try {
       final batch = _firestore.batch();
-      final normalizedPhone = phoneNumber?.trim();
+      final normalizedPhone = PhoneNumberUtils.tryNormalize(phoneNumber);
+      final normalizedPublicId = _normalizePublicId(publicId);
+      var hasWrites = false;
 
-      if (normalizedPhone != null && normalizedPhone.isNotEmpty) {
+      if (normalizedPhone != null) {
         batch.set(_phoneLookupsCollection.doc(normalizedPhone), {
           'phoneNumber': normalizedPhone,
-          'uid': uid,
-          'publicId': publicId,
-          'name': name,
-          'email': email,
+          'uid': normalizedUid,
+          'publicId': normalizedPublicId,
+          'name': normalizedName,
+          'email': normalizedEmail,
+          'nidNumber': normalizedNid,
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
+        hasWrites = true;
       }
-
-      final normalizedPublicId = publicId.trim();
 
       if (normalizedPublicId.isNotEmpty) {
         batch.set(_publicIdsCollection.doc(normalizedPublicId), {
           'publicId': normalizedPublicId,
-          'uid': uid,
-          'createdBy': uid,
-          'name': name,
-          'email': email,
+          'uid': normalizedUid,
+          'createdBy': normalizedUid,
+          'name': normalizedName,
+          'email': normalizedEmail,
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
+        hasWrites = true;
       }
 
-      await batch.commit();
+      if (hasWrites) {
+        await batch.commit();
+      }
     } catch (_) {
       // Best-effort lookup sync.
     }
@@ -212,40 +230,47 @@ class UserProfileDataSource {
     }
 
     final userDocument = _usersCollection.doc(normalizedUid);
-    final snapshot = await userDocument.get();
 
-    if (!snapshot.exists) {
-      throw StateError('User profile does not exist.');
-    }
+    await _firestore.runTransaction((transaction) async {
+      final snapshot = await transaction.get(userDocument);
 
-    final data = snapshot.data();
+      if (!snapshot.exists) {
+        throw StateError('User profile does not exist.');
+      }
 
-    if (data == null) {
-      throw StateError('User profile data is unavailable.');
-    }
+      final data = snapshot.data();
 
-    final phoneNumber = data['phoneNumber'];
+      if (data == null) {
+        throw StateError('User profile data is unavailable.');
+      }
 
-    if (phoneNumber is! String || phoneNumber.trim().isEmpty) {
-      throw StateError('Complete your profile before selecting a role.');
-    }
+      final phoneNumber = data['phoneNumber'];
 
-    final rawRoles = data['availableRoles'];
-    final existingRoles = rawRoles is List
-        ? rawRoles.whereType<String>().toSet()
-        : <String>{};
+      if (phoneNumber is! String || phoneNumber.trim().isEmpty) {
+        throw StateError('Complete your profile before selecting a role.');
+      }
 
-    if (existingRoles.contains('owner') &&
-        data['defaultDashboard'] == 'owner') {
-      return;
-    }
+      final rawRoles = data['availableRoles'];
+      final existingRoles = rawRoles is List
+          ? rawRoles
+                .whereType<String>()
+                .map((value) => value.trim().toLowerCase())
+                .where((value) => value.isNotEmpty)
+                .toSet()
+          : <String>{};
 
-    existingRoles.add('owner');
+      if (existingRoles.contains('owner') &&
+          data['defaultDashboard'] == 'owner') {
+        return;
+      }
 
-    await userDocument.update({
-      'availableRoles': existingRoles.toList(),
-      'defaultDashboard': 'owner',
-      'updatedAt': FieldValue.serverTimestamp(),
+      existingRoles.add('owner');
+
+      transaction.update(userDocument, {
+        'availableRoles': existingRoles.toList(),
+        'defaultDashboard': 'owner',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
     });
   }
 
@@ -256,19 +281,11 @@ class UserProfileDataSource {
     final normalizedUid = uid.trim();
     final normalizedRole = role.trim().toLowerCase();
 
-    const allowedRoles = {
-      'owner',
-      'manager',
-      'caretaker',
-      'tenant',
-      'electrician',
-    };
-
     if (normalizedUid.isEmpty) {
       throw ArgumentError('User ID cannot be empty.');
     }
 
-    if (!allowedRoles.contains(normalizedRole)) {
+    if (!_allowedRoles.contains(normalizedRole)) {
       throw ArgumentError('Invalid dashboard role.');
     }
 
@@ -321,67 +338,67 @@ class UserProfileDataSource {
 
   Future<void> saveInitialRole(String uid, String role) async {
     final normalizedUid = uid.trim();
-
-    const allowedRoles = {
-      'owner',
-      'tenant',
-      'manager',
-      'caretaker',
-      'electrician',
-    };
+    final normalizedRole = role.trim().toLowerCase();
 
     if (normalizedUid.isEmpty) {
       throw ArgumentError('User ID cannot be empty.');
     }
 
-    if (!allowedRoles.contains(role)) {
+    if (!_allowedRoles.contains(normalizedRole)) {
       throw ArgumentError.value(role, 'role');
     }
 
     final userDocument = _usersCollection.doc(normalizedUid);
-    final snapshot = await userDocument.get();
 
-    if (!snapshot.exists) {
-      throw StateError('User profile does not exist.');
-    }
+    await _firestore.runTransaction((transaction) async {
+      final snapshot = await transaction.get(userDocument);
 
-    final data = snapshot.data();
+      if (!snapshot.exists) {
+        throw StateError('User profile does not exist.');
+      }
 
-    if (data == null) {
-      throw StateError('User profile data is unavailable.');
-    }
+      final data = snapshot.data();
 
-    final phoneNumber = data['phoneNumber'];
+      if (data == null) {
+        throw StateError('User profile data is unavailable.');
+      }
 
-    if (phoneNumber is! String || phoneNumber.trim().isEmpty) {
-      throw StateError('Complete your profile before selecting a role.');
-    }
+      final phoneNumber = data['phoneNumber'];
 
-    final rawRoles = data['availableRoles'];
+      if (phoneNumber is! String || phoneNumber.trim().isEmpty) {
+        throw StateError('Complete your profile before selecting a role.');
+      }
 
-    final existingRoles = rawRoles is List
-        ? rawRoles.whereType<String>().toSet()
-        : <String>{};
+      final rawRoles = data['availableRoles'];
 
-    final rawDashboard = data['defaultDashboard'];
+      final existingRoles = rawRoles is List
+          ? rawRoles
+                .whereType<String>()
+                .map((value) => value.trim().toLowerCase())
+                .where((value) => value.isNotEmpty)
+                .toSet()
+          : <String>{};
 
-    final hasExistingRole =
-        existingRoles.isNotEmpty ||
-        (rawDashboard is String && rawDashboard.trim().isNotEmpty);
+      final rawDashboard = data['defaultDashboard'];
 
-    if (hasExistingRole) {
-      throw StateError('A role has already been selected for this profile.');
-    }
+      final hasExistingRole =
+          existingRoles.isNotEmpty ||
+          (rawDashboard is String && rawDashboard.trim().isNotEmpty);
 
-    await userDocument.update({
-      'availableRoles': [role],
-      'defaultDashboard': role,
-      'updatedAt': FieldValue.serverTimestamp(),
+      if (hasExistingRole) {
+        throw StateError('A role has already been selected for this profile.');
+      }
+
+      transaction.update(userDocument, {
+        'availableRoles': [normalizedRole],
+        'defaultDashboard': normalizedRole,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
     });
   }
 
   Future<AppUserModel?> getUserByPublicId(String publicId) async {
-    final normalizedPublicId = publicId.trim();
+    final normalizedPublicId = _normalizePublicId(publicId);
 
     if (normalizedPublicId.isEmpty) {
       return null;
@@ -406,9 +423,9 @@ class UserProfileDataSource {
   }
 
   Future<AppUserModel?> getUserByPhone(String phoneNumber) async {
-    final normalizedPhone = phoneNumber.trim();
+    final normalizedPhone = PhoneNumberUtils.tryNormalize(phoneNumber);
 
-    if (normalizedPhone.isEmpty) {
+    if (normalizedPhone == null) {
       return null;
     }
 

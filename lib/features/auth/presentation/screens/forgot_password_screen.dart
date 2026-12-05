@@ -20,6 +20,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   final _emailController = TextEditingController();
 
   bool _emailSent = false;
+  String _submittedEmail = '';
 
   @override
   void dispose() {
@@ -28,27 +29,42 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   }
 
   Future<void> _sendResetEmail() async {
+    if (ref.read(authControllerProvider).isLoading) return;
     FocusScope.of(context).unfocus();
 
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
 
-    final success = await ref
-        .read(authControllerProvider.notifier)
-        .sendPasswordResetEmail(_emailController.text.trim());
+    final email = _emailController.text.trim().toLowerCase();
 
-    if (!mounted) return;
+    try {
+      final success = await ref
+          .read(authControllerProvider.notifier)
+          .sendPasswordResetEmail(email);
 
-    if (success) {
-      setState(() => _emailSent = true);
-    } else {
-      final message = ref.read(authControllerProvider).errorMessage;
+      if (!mounted) return;
+
+      if (success) {
+        setState(() {
+          _submittedEmail = email;
+          _emailSent = true;
+        });
+      } else {
+        final message = ref.read(authControllerProvider).errorMessage?.trim();
+        GrihoFeedback.showError(
+          context,
+          message != null && message.isNotEmpty
+              ? message
+              : 'Unable to send the password reset email. Please try again.',
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final message = error.toString();
       GrihoFeedback.showError(
         context,
-        message?.isNotEmpty == true
-            ? message!
-            : 'Unable to send the password reset email. Please try again.',
+        message.startsWith('Exception: ') ? message.substring(11) : message,
       );
     }
   }
@@ -56,7 +72,9 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final authState = ref.watch(authControllerProvider);
+    final isLoading = ref.watch(
+      authControllerProvider.select((state) => state.isLoading),
+    );
 
     return Scaffold(
       appBar: AppBar(title: const Text('Forgot Password')),
@@ -68,7 +86,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
               constraints: const BoxConstraints(maxWidth: 440),
               child: _emailSent
                   ? _buildSuccessContent(theme)
-                  : _buildForm(theme, authState.isLoading),
+                  : _buildForm(theme, isLoading),
             ),
           ),
         ),
@@ -108,9 +126,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
             keyboardType: TextInputType.emailAddress,
             autofillHints: const [AutofillHints.email],
             textInputAction: TextInputAction.done,
-            onFieldSubmitted: (_) {
-              if (!isLoading) _sendResetEmail();
-            },
+            onFieldSubmitted: (_) => _sendResetEmail(),
             validator: GrihoValidators.email,
           ),
           const SizedBox(height: 24),
@@ -145,7 +161,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
         ),
         const SizedBox(height: 10),
         Text(
-          'If an account exists for ${_emailController.text.trim()}, a password reset email will be sent. Check your inbox and spam folder.',
+          'If an account exists for $_submittedEmail, a password reset email will be sent. Check your inbox and spam folder.',
           style: theme.textTheme.bodyMedium?.copyWith(
             height: 1.55,
             color: theme.colorScheme.onSurfaceVariant,

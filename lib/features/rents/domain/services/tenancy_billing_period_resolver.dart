@@ -7,8 +7,20 @@ class TenancyBillingPeriod {
     required this.chargePeriodEnd,
   });
 
-  int get chargeableDays =>
-      chargePeriodEnd.difference(chargePeriodStart).inDays + 1;
+  int get chargeableDays {
+    final startUtc = DateTime.utc(
+      chargePeriodStart.year,
+      chargePeriodStart.month,
+      chargePeriodStart.day,
+    );
+    final endUtc = DateTime.utc(
+      chargePeriodEnd.year,
+      chargePeriodEnd.month,
+      chargePeriodEnd.day,
+    );
+
+    return endUtc.difference(startUtc).inDays + 1;
+  }
 }
 
 class TenancyBillingPeriodResolver {
@@ -38,6 +50,17 @@ class TenancyBillingPeriodResolver {
       );
     }
 
+    final billingStart = _dateOnly(billingPeriodStart);
+
+    // billingPeriodEnd is EXCLUSIVE, so the actual
+    // last chargeable calendar day is one day before it.
+    final billingEndInclusive = _addDays(_dateOnly(billingPeriodEnd), -1);
+
+    final normalizedTenancyStart = _dateOnly(tenancyStart);
+    final normalizedTenancyEnd = tenancyEnd == null
+        ? null
+        : _dateOnly(tenancyEnd);
+
     // ------------------------------------------------------------------------
     // Tenancy period:
     //
@@ -45,26 +68,13 @@ class TenancyBillingPeriodResolver {
     // tenancyEnd   = INCLUSIVE
     // ------------------------------------------------------------------------
 
-    if (tenancyEnd != null && tenancyEnd.isBefore(tenancyStart)) {
+    if (normalizedTenancyEnd != null &&
+        normalizedTenancyEnd.isBefore(normalizedTenancyStart)) {
       throw ArgumentError(
         'Tenancy end cannot be before '
         'tenancy start.',
       );
     }
-
-    final billingStart = _dateOnly(billingPeriodStart);
-
-    // billingPeriodEnd is EXCLUSIVE, so the actual
-    // last chargeable calendar day is one day before it.
-    final billingEndInclusive = _dateOnly(
-      billingPeriodEnd,
-    ).subtract(const Duration(days: 1));
-
-    final normalizedTenancyStart = _dateOnly(tenancyStart);
-
-    final normalizedTenancyEnd = tenancyEnd == null
-        ? null
-        : _dateOnly(tenancyEnd);
 
     // ------------------------------------------------------------------------
     // No overlap:
@@ -87,7 +97,6 @@ class TenancyBillingPeriodResolver {
     // ------------------------------------------------------------------------
 
     final chargeStart = _maxDate(billingStart, normalizedTenancyStart);
-
     final chargeEnd = _minDate(
       billingEndInclusive,
       normalizedTenancyEnd ?? billingEndInclusive,
@@ -110,6 +119,10 @@ class TenancyBillingPeriodResolver {
 
   DateTime _minDate(DateTime first, DateTime second) {
     return first.isBefore(second) ? first : second;
+  }
+
+  DateTime _addDays(DateTime date, int days) {
+    return DateTime(date.year, date.month, date.day + days);
   }
 
   DateTime _dateOnly(DateTime value) {

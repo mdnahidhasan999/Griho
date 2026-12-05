@@ -114,13 +114,16 @@ class _OwnerBillingSetupScreenState
   };
 
   void _changeScopeType(BillingScopeType? value) {
-    if (value == null) {
+    if (value == null || !mounted) {
       return;
     }
+    final properties =
+        ref.read(currentOwnerPropertiesProvider).value ?? const [];
+    final currentPropId = _resolvePropertyId(properties);
     setState(() {
       _scopeType = value;
       _selectedScopeId = value == BillingScopeType.property
-          ? _selectedPropertyId
+          ? currentPropId
           : null;
     });
   }
@@ -163,16 +166,28 @@ class _OwnerBillingSetupScreenState
   }
 
   Future<List<Tenant>> _loadFallbackActiveTenants(String propertyId) async {
+    final normalizedPropertyId = propertyId.trim();
     final snap = await FirebaseFirestore.instance
         .collection('tenants')
-        .where('propertyId', isEqualTo: propertyId)
+        .where('propertyId', isEqualTo: normalizedPropertyId)
         .where('status', isEqualTo: 'active')
         .limit(200)
         .get();
-    return snap.docs.map(TenantModel.fromFirestore).toList();
+    return snap.docs
+        .map(TenantModel.fromFirestore)
+        .where(
+          (t) =>
+              t.propertyId.trim() == normalizedPropertyId &&
+              t.status == TenantStatus.active,
+        )
+        .toList();
   }
 
   Future<void> _save(List<Property> properties) async {
+    if (_isSaving) {
+      return;
+    }
+
     FocusScope.of(context).unfocus();
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
@@ -252,7 +267,9 @@ class _OwnerBillingSetupScreenState
           .invalidateMonthSyncLock(ownerId: ownerId, propertyId: propertyId);
 
       GrihoFeedback.showSuccess(context, 'Billing rule created successfully.');
-      Navigator.of(context).pop(rule);
+      if (mounted) {
+        Navigator.of(context).pop(rule);
+      }
     } catch (error) {
       if (!mounted) {
         return;
@@ -482,7 +499,11 @@ class _OwnerBillingSetupScreenState
                     ),
                   ),
                   validator: (val) {
-                    final amount = double.tryParse(val?.trim() ?? '');
+                    final trimmed = val?.trim() ?? '';
+                    if (trimmed.isEmpty) {
+                      return 'Amount is required.';
+                    }
+                    final amount = double.tryParse(trimmed);
                     if (amount == null || !amount.isFinite || amount < 0) {
                       return 'Enter a valid positive amount.';
                     }

@@ -54,15 +54,18 @@ class OwnerWelcomeScreen extends ConsumerWidget {
               );
             }
 
+            final ownerUid = profile.uid.trim();
+
             return RefreshIndicator(
               onRefresh: () async {
                 ref.invalidate(currentUserProfileProvider);
                 ref.invalidate(currentOwnerPropertiesProvider);
-
-                await Future.wait([
-                  ref.read(currentUserProfileProvider.future),
-                  ref.read(currentOwnerPropertiesProvider.future),
-                ]);
+                try {
+                  await Future.wait([
+                    ref.read(currentUserProfileProvider.future),
+                    ref.read(currentOwnerPropertiesProvider.future),
+                  ]);
+                } catch (_) {}
               },
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -122,7 +125,13 @@ class OwnerWelcomeScreen extends ConsumerWidget {
                       onAction: () =>
                           ref.invalidate(currentOwnerPropertiesProvider),
                     ),
-                    data: (properties) {
+                    data: (rawProperties) {
+                      final properties = ownerUid.isEmpty
+                          ? rawProperties
+                          : rawProperties
+                                .where((p) => p.ownerId.trim() == ownerUid)
+                                .toList();
+
                       if (properties.isEmpty) {
                         return _SetupActionCard(
                           icon: Iconsax.building_4,
@@ -130,6 +139,7 @@ class OwnerWelcomeScreen extends ConsumerWidget {
                           description:
                               'Create your first property and start organizing floors and units.',
                           buttonLabel: 'Add Property',
+                          buttonIcon: Iconsax.building_4,
                           onPressed: () async {
                             final result = await context.push(
                               RouteNames.addProperty,
@@ -201,7 +211,11 @@ class OwnerWelcomeScreen extends ConsumerWidget {
                             description:
                                 'Manage your properties, tenants and bills from one place.',
                             buttonLabel: 'Open Dashboard',
-                            onPressed: () => context.go(RouteNames.ownerHome),
+                            buttonIcon: Iconsax.element_3,
+                            onPressed: () {
+                              if (!context.mounted) return;
+                              context.go(RouteNames.ownerHome);
+                            },
                           ),
                           const SizedBox(height: 12),
                           _SetupActionCard(
@@ -210,6 +224,7 @@ class OwnerWelcomeScreen extends ConsumerWidget {
                             description:
                                 'Add another house or property to your account.',
                             buttonLabel: 'Add Property',
+                            buttonIcon: Iconsax.building_4,
                             isSecondary: true,
                             onPressed: () async {
                               await context.push(RouteNames.addProperty);
@@ -255,8 +270,14 @@ class OwnerWelcomeScreen extends ConsumerWidget {
       ),
       bottomNavigationBar: AppBottomNavigation(
         selectedDestination: GrihoNavigationDestination.home,
-        onHomeTap: () => context.go(RouteNames.ownerHome),
-        onMoreTap: () => context.push(RouteNames.more),
+        onHomeTap: () {
+          if (!context.mounted) return;
+          context.go(RouteNames.ownerHome);
+        },
+        onMoreTap: () {
+          if (!context.mounted) return;
+          context.push(RouteNames.more);
+        },
       ),
     );
   }
@@ -267,6 +288,7 @@ class _SetupActionCard extends StatelessWidget {
   final String title;
   final String description;
   final String buttonLabel;
+  final IconData? buttonIcon;
   final VoidCallback onPressed;
   final bool isSecondary;
 
@@ -276,6 +298,7 @@ class _SetupActionCard extends StatelessWidget {
     required this.description,
     required this.buttonLabel,
     required this.onPressed,
+    this.buttonIcon,
     this.isSecondary = false,
   });
 
@@ -311,9 +334,17 @@ class _SetupActionCard extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           if (isSecondary)
-            GrihoSecondaryButton(label: buttonLabel, onPressed: onPressed)
+            GrihoSecondaryButton(
+              label: buttonLabel,
+              icon: buttonIcon,
+              onPressed: onPressed,
+            )
           else
-            GrihoPrimaryButton(label: buttonLabel, onPressed: onPressed),
+            GrihoPrimaryButton(
+              label: buttonLabel,
+              icon: buttonIcon,
+              onPressed: onPressed,
+            ),
         ],
       ),
     );

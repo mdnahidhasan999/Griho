@@ -284,8 +284,9 @@ class TenantInvitationModel extends TenantInvitation {
     }
 
     if (value is String) {
+      final normalized = value.trim().toLowerCase();
       for (final status in TenantInvitationStatus.values) {
-        if (status.name == value) {
+        if (status.name.toLowerCase() == normalized) {
           return status;
         }
       }

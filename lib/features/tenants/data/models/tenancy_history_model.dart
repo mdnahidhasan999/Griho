@@ -110,7 +110,7 @@ class TenancyHistoryModel extends TenancyHistory {
       return value;
     }
 
-    if (value is num) {
+    if (value is num && value.isFinite) {
       return value.toInt();
     }
 
@@ -125,7 +125,11 @@ class TenancyHistoryModel extends TenancyHistory {
     }
 
     if (value is num) {
-      return value.toDouble();
+      final parsed = value.toDouble();
+      if (!parsed.isFinite) {
+        throw StateError('Non-finite "$field" in tenancy history.');
+      }
+      return parsed;
     }
 
     throw StateError('Invalid "$field" in tenancy history.');
@@ -149,7 +153,8 @@ class TenancyHistoryModel extends TenancyHistory {
   }
 
   static TenancyHistoryStatus _readStatus(dynamic value) {
-    if (value == 'ended') {
+    if (value is String &&
+        value.trim().toLowerCase() == TenancyHistoryStatus.ended.name) {
       return TenancyHistoryStatus.ended;
     }
 

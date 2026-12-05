@@ -18,7 +18,7 @@ final tenancyHistoryRepositoryProvider = Provider<TenancyHistoryRepository>((
   ref,
 ) {
   return TenancyHistoryRepositoryImpl(
-    dataSource: ref.read(tenancyHistoryDataSourceProvider),
+    dataSource: ref.watch(tenancyHistoryDataSourceProvider),
   );
 });
 
@@ -28,7 +28,7 @@ final tenancyHistoryRepositoryProvider = Provider<TenancyHistoryRepository>((
 
 final getTenantHistoryProvider = Provider<GetTenantHistory>((ref) {
   return GetTenantHistory(
-    repository: ref.read(tenancyHistoryRepositoryProvider),
+    repository: ref.watch(tenancyHistoryRepositoryProvider),
   );
 });
 
@@ -37,9 +37,13 @@ final tenantHistoryProvider =
       List<TenancyHistory>,
       ({String tenantId, String ownerId})
     >((ref, args) async {
-      final getTenantHistory = ref.read(getTenantHistoryProvider);
+      final getTenantHistory = ref.watch(getTenantHistoryProvider);
+      final history = await getTenantHistory(
+        tenantId: args.tenantId,
+        ownerId: args.ownerId,
+      );
 
-      return getTenantHistory(tenantId: args.tenantId, ownerId: args.ownerId);
+      return List.unmodifiable(history);
     });
 
 // ============================================================================
@@ -47,7 +51,9 @@ final tenantHistoryProvider =
 // ============================================================================
 
 final getUnitHistoryProvider = Provider<GetUnitHistory>((ref) {
-  return GetUnitHistory(repository: ref.read(tenancyHistoryRepositoryProvider));
+  return GetUnitHistory(
+    repository: ref.watch(tenancyHistoryRepositoryProvider),
+  );
 });
 
 final unitHistoryProvider =
@@ -55,9 +61,13 @@ final unitHistoryProvider =
       List<TenancyHistory>,
       ({String unitId, String ownerId})
     >((ref, args) async {
-      final getUnitHistory = ref.read(getUnitHistoryProvider);
+      final getUnitHistory = ref.watch(getUnitHistoryProvider);
+      final history = await getUnitHistory(
+        unitId: args.unitId,
+        ownerId: args.ownerId,
+      );
 
-      return getUnitHistory(unitId: args.unitId, ownerId: args.ownerId);
+      return List.unmodifiable(history);
     });
 
 // ============================================================================
@@ -66,7 +76,7 @@ final unitHistoryProvider =
 
 final getMyTenancyHistoryProvider = Provider<GetMyTenancyHistory>((ref) {
   return GetMyTenancyHistory(
-    repository: ref.read(tenancyHistoryRepositoryProvider),
+    repository: ref.watch(tenancyHistoryRepositoryProvider),
   );
 });
 
@@ -75,7 +85,8 @@ final myTenancyHistoryProvider =
       ref,
       tenantUserId,
     ) async {
-      final getMyTenancyHistory = ref.read(getMyTenancyHistoryProvider);
+      final getMyTenancyHistory = ref.watch(getMyTenancyHistoryProvider);
+      final history = await getMyTenancyHistory(tenantUserId: tenantUserId);
 
-      return getMyTenancyHistory(tenantUserId: tenantUserId);
+      return List.unmodifiable(history);
     });

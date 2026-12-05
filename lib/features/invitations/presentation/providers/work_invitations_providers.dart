@@ -17,19 +17,27 @@ class WorkInvitation {
   /// manager | caretaker | electrician
   final String role;
 
-  WorkJsonMap get data => doc.data() ?? const {};
+  WorkJsonMap get data => doc.data() ?? const <String, dynamic>{};
 
-  bool get isManager => role == 'manager';
+  String get normalizedRole => role.trim().toLowerCase();
 
-  String get propertyName => (data['propertyName'] ?? 'Property').toString();
+  bool get isManager => normalizedRole == 'manager';
 
-  String get ownerName => (data['ownerName'] ?? 'Owner').toString();
+  String get propertyName {
+    final name = (data['propertyName'] ?? '').toString().trim();
+    return name.isEmpty ? 'Property' : name;
+  }
+
+  String get ownerName {
+    final name = (data['ownerName'] ?? '').toString().trim();
+    return name.isEmpty ? 'Owner' : name;
+  }
 
   String get collection =>
       isManager ? 'managerInvitations' : 'staffInvitations';
 
   static String roleLabel(String role) {
-    switch (role) {
+    switch (role.trim().toLowerCase()) {
       case 'manager':
         return 'Property Manager';
       case 'caretaker':
@@ -37,46 +45,90 @@ class WorkInvitation {
       case 'electrician':
         return 'Electrician';
       default:
-        return role;
+        final trimmed = role.trim();
+        return trimmed.isEmpty ? 'Role' : trimmed;
     }
   }
+}
+
+int _createdAtMillis(dynamic value) {
+  if (value is Timestamp) {
+    return value.millisecondsSinceEpoch;
+  }
+  if (value is DateTime) {
+    return value.millisecondsSinceEpoch;
+  }
+  if (value is int) {
+    return value;
+  }
+  return 0;
 }
 
 Future<List<WorkInvitation>> fetchPendingWorkInvitations(
   dynamic profile,
 ) async {
+  if (profile == null) {
+    return const <WorkInvitation>[];
+  }
+
   final db = FirebaseFirestore.instance;
-  final uid = profile.uid.toString().trim();
+  final uid = (profile.uid ?? '').toString().trim();
   final phone = (profile.phoneNumber ?? '').toString().trim();
   final publicId = (profile.publicId ?? '').toString().trim();
   final email = (profile.email ?? '').toString().trim().toLowerCase();
 
+  if (uid.isEmpty && phone.isEmpty && publicId.isEmpty && email.isEmpty) {
+    return const <WorkInvitation>[];
+  }
+
   final found = <String, WorkInvitation>{};
 
-  Future<void> run(String collection, String field, String value) async {
-    if (value.isEmpty) {
+  Future<void> run(
+    String collection,
+    String field,
+    String value, {
+    bool lowerCaseMatch = false,
+  }) async {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
       return;
     }
     try {
       final snap = await db
           .collection(collection)
-          .where(field, isEqualTo: value)
+          .where(field, isEqualTo: trimmed)
           .where('status', isEqualTo: 'pending')
           .limit(20)
           .get();
 
       for (final d in snap.docs) {
         final data = d.data();
-        if ((data['accessStatus'] ?? 'active') == 'revoked') {
+        final accessStatus = (data['accessStatus'] ?? 'active')
+            .toString()
+            .trim()
+            .toLowerCase();
+        if (accessStatus == 'revoked') {
           continue;
         }
-        final role = collection == 'managerInvitations'
+        if (lowerCaseMatch) {
+          final docVal = (data[field] ?? '').toString().trim().toLowerCase();
+          if (docVal != trimmed.toLowerCase()) {
+            continue;
+          }
+        }
+        final rawRole = collection == 'managerInvitations'
             ? 'manager'
             : (data['staffRole'] ?? data['role'] ?? 'caretaker').toString();
-        if (role != 'manager' && role != 'caretaker' && role != 'electrician') {
+        final normalizedRole = rawRole.trim().toLowerCase();
+        if (normalizedRole != 'manager' &&
+            normalizedRole != 'caretaker' &&
+            normalizedRole != 'electrician') {
           continue;
         }
-        found['$collection/${d.id}'] = WorkInvitation(doc: d, role: role);
+        found['$collection/${d.id}'] = WorkInvitation(
+          doc: d,
+          role: normalizedRole,
+        );
       }
     } catch (_) {}
   }
@@ -88,17 +140,16 @@ Future<List<WorkInvitation>> fetchPendingWorkInvitations(
     );
     jobs.add(run(c, 'phone', phone));
     jobs.add(run(c, 'targetGrihoId', publicId));
-    jobs.add(run(c, 'targetEmail', email));
+    jobs.add(run(c, 'targetEmail', email, lowerCaseMatch: true));
   }
   await Future.wait(jobs);
 
   final list = found.values.toList()
-    ..sort((a, b) {
-      int t(WorkInvitation i) => (i.data['createdAt'] is Timestamp)
-          ? (i.data['createdAt'] as Timestamp).millisecondsSinceEpoch
-          : 0;
-      return t(b).compareTo(t(a));
-    });
+    ..sort(
+      (a, b) => _createdAtMillis(
+        b.data['createdAt'],
+      ).compareTo(_createdAtMillis(a.data['createdAt'])),
+    );
   return list;
 }
 
@@ -108,7 +159,7 @@ final pendingWorkInvitationsProvider = FutureProvider<List<WorkInvitation>>((
 ) async {
   final profile = await ref.watch(currentUserProfileProvider.future);
   if (profile == null) {
-    return const [];
+    return const <WorkInvitation>[];
   }
   return fetchPendingWorkInvitations(profile);
 });

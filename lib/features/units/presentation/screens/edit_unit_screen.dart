@@ -18,6 +18,8 @@ class EditUnitScreen extends ConsumerStatefulWidget {
 }
 
 class _EditUnitScreenState extends ConsumerState<EditUnitScreen> {
+  static const int _maxFloorNumber = 200;
+
   final _formKey = GlobalKey<FormState>();
 
   late final TextEditingController _floorController;
@@ -56,8 +58,13 @@ class _EditUnitScreenState extends ConsumerState<EditUnitScreen> {
     }
 
     final floorNumber = int.tryParse(_floorController.text.trim());
-    if (floorNumber == null || floorNumber < 1) {
-      GrihoFeedback.showError(context, 'Please enter a valid floor number.');
+    if (floorNumber == null ||
+        floorNumber < 1 ||
+        floorNumber > _maxFloorNumber) {
+      GrihoFeedback.showError(
+        context,
+        'Please enter a valid floor number (1-$_maxFloorNumber).',
+      );
       return;
     }
 
@@ -134,6 +141,16 @@ class _EditUnitScreenState extends ConsumerState<EditUnitScreen> {
                   builder: (context, _) {
                     final unitText = _unitNumberController.text.trim();
                     final nameText = _nameController.text.trim();
+                    final parsedFloor = int.tryParse(
+                      _floorController.text.trim(),
+                    );
+                    final summaryFloor =
+                        (parsedFloor != null &&
+                            parsedFloor >= 1 &&
+                            parsedFloor <= _maxFloorNumber)
+                        ? parsedFloor
+                        : widget.unit.floorNumber;
+
                     return _UnitSummaryCard(
                       unitNumber: unitText.isNotEmpty
                           ? unitText
@@ -141,9 +158,7 @@ class _EditUnitScreenState extends ConsumerState<EditUnitScreen> {
                       customName: nameText.isNotEmpty
                           ? nameText
                           : widget.unit.name,
-                      floorNumber:
-                          int.tryParse(_floorController.text.trim()) ??
-                          widget.unit.floorNumber,
+                      floorNumber: summaryFloor,
                       status: _selectedStatus,
                     );
                   },
@@ -184,8 +199,8 @@ class _EditUnitScreenState extends ConsumerState<EditUnitScreen> {
                         if (floor < 1) {
                           return 'Floor number must be at least 1.';
                         }
-                        if (floor > 200) {
-                          return 'Floor number cannot exceed 200.';
+                        if (floor > _maxFloorNumber) {
+                          return 'Floor number cannot exceed $_maxFloorNumber.';
                         }
                         return null;
                       },
@@ -215,6 +230,11 @@ class _EditUnitScreenState extends ConsumerState<EditUnitScreen> {
                       textCapitalization: TextCapitalization.words,
                       textInputAction: TextInputAction.done,
                       enabled: !isLoading,
+                      onFieldSubmitted: (_) {
+                        if (!isLoading) {
+                          _updateUnit();
+                        }
+                      },
                     ),
                   ],
                 ),
@@ -289,7 +309,7 @@ class _EditUnitScreenState extends ConsumerState<EditUnitScreen> {
                   label: isLoading ? 'Saving Changes...' : 'Save Changes',
                   icon: Iconsax.tick_circle,
                   isLoading: isLoading,
-                  onPressed: _updateUnit,
+                  onPressed: isLoading ? null : _updateUnit,
                 ),
               ],
             ),

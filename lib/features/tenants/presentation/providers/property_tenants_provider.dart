@@ -7,7 +7,13 @@ final propertyTenantsProvider = FutureProvider.family<List<Tenant>, String>((
   ref,
   propertyId,
 ) async {
-  final repository = ref.read(tenantRepositoryProvider);
+  final normalizedPropertyId = propertyId.trim();
+  if (normalizedPropertyId.isEmpty) {
+    return const <Tenant>[];
+  }
 
-  return repository.getTenantsByPropertyId(propertyId);
+  final repository = ref.watch(tenantRepositoryProvider);
+  final tenants = await repository.getTenantsByPropertyId(normalizedPropertyId);
+
+  return List.unmodifiable(tenants);
 });

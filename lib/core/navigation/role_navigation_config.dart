@@ -1,5 +1,5 @@
 // noinspection SpellCheckingInspection
-enum GrihoRole { owner, tenant, manager, caretaker }
+enum GrihoRole { owner, tenant, manager, caretaker, electrician }
 
 extension GrihoRoleExtension on GrihoRole {
   String get key => switch (this) {
@@ -7,6 +7,7 @@ extension GrihoRoleExtension on GrihoRole {
     GrihoRole.tenant => 'tenant',
     GrihoRole.manager => 'manager',
     GrihoRole.caretaker => 'caretaker',
+    GrihoRole.electrician => 'electrician',
   };
 
   String get label => switch (this) {
@@ -14,6 +15,7 @@ extension GrihoRoleExtension on GrihoRole {
     GrihoRole.tenant => 'Tenant',
     GrihoRole.manager => 'Manager',
     GrihoRole.caretaker => 'Caretaker',
+    GrihoRole.electrician => 'Electrician',
   };
 
   static GrihoRole? fromKey(String? value) {
@@ -22,6 +24,7 @@ extension GrihoRoleExtension on GrihoRole {
       'tenant' => GrihoRole.tenant,
       'manager' => GrihoRole.manager,
       'caretaker' => GrihoRole.caretaker,
+      'electrician' => GrihoRole.electrician,
       _ => null,
     };
   }

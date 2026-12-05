@@ -7,6 +7,10 @@ class UpdateTenant {
   const UpdateTenant({required this._repository});
 
   Future<Tenant> call(Tenant tenant) {
+    if (tenant.id.trim().isEmpty) {
+      throw ArgumentError('Tenant ID cannot be empty.');
+    }
+
     return _repository.updateTenant(tenant);
   }
 }

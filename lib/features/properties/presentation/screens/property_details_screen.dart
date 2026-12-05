@@ -31,6 +31,14 @@ class PropertyDetailsScreen extends ConsumerStatefulWidget {
 class _PropertyDetailsScreenState extends ConsumerState<PropertyDetailsScreen> {
   bool _isDeleting = false;
 
+  Future<void> _copyCode(String code) async {
+    await Clipboard.setData(ClipboardData(text: code));
+    if (!mounted) {
+      return;
+    }
+    GrihoFeedback.showSuccess(context, 'Property code copied to clipboard.');
+  }
+
   Future<void> _editProperty(Property property) async {
     if (_isDeleting) {
       return;
@@ -57,6 +65,8 @@ class _PropertyDetailsScreenState extends ConsumerState<PropertyDetailsScreen> {
       return;
     }
 
+    final errorColor = Theme.of(context).colorScheme.error;
+
     final shouldDelete = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -72,9 +82,7 @@ class _PropertyDetailsScreenState extends ConsumerState<PropertyDetailsScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
-              ),
+              style: FilledButton.styleFrom(backgroundColor: errorColor),
               onPressed: () => Navigator.of(dialogContext).pop(true),
               child: const Text('Delete'),
             ),
@@ -106,10 +114,12 @@ class _PropertyDetailsScreenState extends ConsumerState<PropertyDetailsScreen> {
 
     setState(() => _isDeleting = false);
 
-    final errorMessage = ref.read(propertyControllerProvider).errorMessage;
+    final rawError = ref.read(propertyControllerProvider).errorMessage?.trim();
     GrihoFeedback.showError(
       context,
-      errorMessage ?? 'Unable to delete property.',
+      (rawError == null || rawError.isEmpty)
+          ? 'Unable to delete property.'
+          : rawError,
     );
   }
 
@@ -118,84 +128,92 @@ class _PropertyDetailsScreenState extends ConsumerState<PropertyDetailsScreen> {
     final theme = Theme.of(context);
     final propertyAsync = ref.watch(propertyByIdProvider(widget.propertyId));
 
-    return propertyAsync.when(
-      loading: () => Scaffold(
-        appBar: AppBar(title: const Text('Property Details')),
-        body: const GrihoLoadingView(message: 'Loading property...'),
-      ),
-      error: (error, _) => Scaffold(
-        appBar: AppBar(title: const Text('Property Details')),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: GrihoStatusState(
-              icon: Iconsax.warning_2,
-              title: 'Unable to load property',
-              subtitle: error.toString(),
-              actionLabel: 'Retry',
-              onAction: () =>
-                  ref.invalidate(propertyByIdProvider(widget.propertyId)),
+    return PopScope(
+      canPop: !_isDeleting,
+      child: propertyAsync.when(
+        loading: () => Scaffold(
+          appBar: AppBar(title: const Text('Property Details')),
+          body: const GrihoLoadingView(message: 'Loading property...'),
+        ),
+        error: (error, _) => Scaffold(
+          appBar: AppBar(title: const Text('Property Details')),
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: GrihoStatusState(
+                icon: Iconsax.warning_2,
+                title: 'Unable to load property',
+                subtitle: error.toString(),
+                actionLabel: 'Retry',
+                onAction: () =>
+                    ref.invalidate(propertyByIdProvider(widget.propertyId)),
+              ),
             ),
           ),
         ),
-      ),
-      data: (property) {
-        if (property == null) {
-          return Scaffold(
-            appBar: AppBar(title: const Text('Property Details')),
-            body: const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: GrihoStatusState(
-                  icon: Iconsax.buildings_2,
-                  title: 'Property not found',
-                  subtitle: 'This property may have been removed.',
+        data: (property) {
+          if (property == null) {
+            return Scaffold(
+              appBar: AppBar(title: const Text('Property Details')),
+              body: const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: GrihoStatusState(
+                    icon: Iconsax.buildings_2,
+                    title: 'Property not found',
+                    subtitle: 'This property may have been removed.',
+                  ),
                 ),
               ),
-            ),
-          );
-        }
+            );
+          }
 
-        return Scaffold(
-          backgroundColor: theme.colorScheme.surface,
-          appBar: AppBar(
-            title: const Text('Property Details'),
-            actions: [
-              IconButton(
-                tooltip: 'Edit Property',
-                icon: const Icon(Iconsax.edit_2),
-                onPressed: _isDeleting ? null : () => _editProperty(property),
-              ),
-              IconButton(
-                tooltip: 'Delete Property',
-                icon: const Icon(Iconsax.trash),
-                onPressed: _isDeleting ? null : () => _deleteProperty(property),
-              ),
-            ],
-          ),
-          body: Stack(
-            children: [
-              _PropertyDetailsContent(property: property),
-              if (_isDeleting)
-                Positioned.fill(
-                  child: ColoredBox(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    child: const Center(
-                      child: Card(
-                        child: Padding(
-                          padding: EdgeInsets.all(24),
-                          child: GrihoLoadingView(
-                            message: 'Deleting property records...',
+          return Scaffold(
+            backgroundColor: theme.colorScheme.surface,
+            appBar: AppBar(
+              title: const Text('Property Details'),
+              actions: [
+                IconButton(
+                  tooltip: 'Edit Property',
+                  icon: const Icon(Iconsax.edit_2),
+                  onPressed: _isDeleting ? null : () => _editProperty(property),
+                ),
+                IconButton(
+                  tooltip: 'Delete Property',
+                  icon: const Icon(Iconsax.trash),
+                  onPressed: _isDeleting
+                      ? null
+                      : () => _deleteProperty(property),
+                ),
+              ],
+            ),
+            body: Stack(
+              children: [
+                _PropertyDetailsContent(
+                  property: property,
+                  onCopyCode: () => _copyCode(property.propertyCode),
+                ),
+                if (_isDeleting)
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: theme.colorScheme.scrim.withValues(alpha: 0.45),
+                      child: const Center(
+                        child: Card(
+                          child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: GrihoLoadingView(
+                              message: 'Deleting property records...',
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -206,8 +224,12 @@ class _PropertyDetailsScreenState extends ConsumerState<PropertyDetailsScreen> {
 
 class _PropertyDetailsContent extends ConsumerWidget {
   final Property property;
+  final VoidCallback onCopyCode;
 
-  const _PropertyDetailsContent({required this.property});
+  const _PropertyDetailsContent({
+    required this.property,
+    required this.onCopyCode,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -226,7 +248,7 @@ class _PropertyDetailsContent extends ConsumerWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
         children: [
-          _HeroPropertyHeader(property: property),
+          _HeroPropertyHeader(property: property, onCopyCode: onCopyCode),
           const SizedBox(height: 14),
           _PropertyMetricRow(
             numberOfFloors: property.numberOfFloors,
@@ -261,8 +283,9 @@ class _PropertyDetailsContent extends ConsumerWidget {
 
 class _HeroPropertyHeader extends StatelessWidget {
   final Property property;
+  final VoidCallback onCopyCode;
 
-  const _HeroPropertyHeader({required this.property});
+  const _HeroPropertyHeader({required this.property, required this.onCopyCode});
 
   @override
   Widget build(BuildContext context) {
@@ -322,15 +345,7 @@ class _HeroPropertyHeader extends StatelessWidget {
                           iconSize: 16,
                           tooltip: 'Copy Property Code',
                           icon: const Icon(Iconsax.copy),
-                          onPressed: () {
-                            Clipboard.setData(
-                              ClipboardData(text: property.propertyCode),
-                            );
-                            GrihoFeedback.showSuccess(
-                              context,
-                              'Property code copied to clipboard.',
-                            );
-                          },
+                          onPressed: onCopyCode,
                         ),
                       ],
                     ),
@@ -371,7 +386,7 @@ class _HeroPropertyHeader extends StatelessWidget {
               Expanded(
                 child: Text(
                   property.address?.trim().isNotEmpty == true
-                      ? property.address!
+                      ? property.address!.trim()
                       : 'No physical address provided',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
@@ -532,7 +547,7 @@ class _UnitsSection extends ConsumerWidget {
     required this.unitsAsync,
   });
 
-  Future<void> _openUnitList(BuildContext context) async {
+  Future<void> _openUnitList(BuildContext context, WidgetRef ref) async {
     await context.push(
       RouteNames.propertyUnits.replaceFirst(':propertyId', propertyId),
       extra: PropertyUnitsRouteArguments(
@@ -540,6 +555,12 @@ class _UnitsSection extends ConsumerWidget {
         numberOfFloors: numberOfFloors,
       ),
     );
+
+    if (!context.mounted) {
+      return;
+    }
+
+    ref.invalidate(propertyUnitsProvider(propertyId));
   }
 
   Future<void> _addUnit(BuildContext context, WidgetRef ref) async {
@@ -590,7 +611,7 @@ class _UnitsSection extends ConsumerWidget {
                       onPressed: () => _addUnit(context, ref),
                     ),
                     TextButton(
-                      onPressed: () => _openUnitList(context),
+                      onPressed: () => _openUnitList(context, ref),
                       child: const Text('View All'),
                     ),
                   ],
@@ -633,7 +654,7 @@ class _UnitsSection extends ConsumerWidget {
                 return Column(
                   children: [
                     for (var i = 0; i < previewUnits.length; i++) ...[
-                      _UnitCard(unit: previewUnits[i]),
+                      _UnitCard(unit: previewUnits[i], propertyId: propertyId),
                       if (i != previewUnits.length - 1)
                         const Divider(height: 1, indent: 56),
                     ],
@@ -648,13 +669,14 @@ class _UnitsSection extends ConsumerWidget {
   }
 }
 
-class _UnitCard extends StatelessWidget {
+class _UnitCard extends ConsumerWidget {
   final Unit unit;
+  final String propertyId;
 
-  const _UnitCard({required this.unit});
+  const _UnitCard({required this.unit, required this.propertyId});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final isOccupied = unit.status == UnitStatus.occupied;
     final isAvailable = unit.status == UnitStatus.available;
@@ -713,8 +735,14 @@ class _UnitCard extends StatelessWidget {
           const Icon(Iconsax.arrow_right_3, size: 16),
         ],
       ),
-      onTap: () {
-        context.push(RouteNames.unitDetails.replaceFirst(':unitId', unit.id));
+      onTap: () async {
+        await context.push(
+          RouteNames.unitDetails.replaceFirst(':unitId', unit.id),
+        );
+        if (!context.mounted) {
+          return;
+        }
+        ref.invalidate(propertyUnitsProvider(propertyId));
       },
     );
   }
@@ -761,11 +789,20 @@ class _TenantsSectionState extends ConsumerState<_TenantsSection> {
     return _fallbackFuture!;
   }
 
+  void _refreshTenants() {
+    setState(() => _fallbackFuture = null);
+    ref.invalidate(propertyTenantsProvider(widget.propertyId));
+  }
+
   Future<void> _openTenantList() async {
     await context.push(
       RouteNames.propertyTenants.replaceFirst(':propertyId', widget.propertyId),
       extra: PropertyTenantsRouteArguments(propertyName: widget.propertyName),
     );
+    if (!mounted) {
+      return;
+    }
+    _refreshTenants();
   }
 
   Future<void> _addTenant() async {
@@ -773,8 +810,7 @@ class _TenantsSectionState extends ConsumerState<_TenantsSection> {
     if (!mounted) {
       return;
     }
-    setState(() => _fallbackFuture = null);
-    ref.invalidate(propertyTenantsProvider(widget.propertyId));
+    _refreshTenants();
   }
 
   Widget _buildEmptyState(ThemeData theme) {
@@ -808,7 +844,7 @@ class _TenantsSectionState extends ConsumerState<_TenantsSection> {
     return Column(
       children: [
         for (var i = 0; i < previewTenants.length; i++) ...[
-          _TenantCard(tenant: previewTenants[i]),
+          _TenantCard(tenant: previewTenants[i], onReturned: _refreshTenants),
           if (i != previewTenants.length - 1)
             const Divider(height: 1, indent: 56),
         ],
@@ -896,8 +932,9 @@ class _TenantsSectionState extends ConsumerState<_TenantsSection> {
 
 class _TenantCard extends StatelessWidget {
   final Tenant tenant;
+  final VoidCallback onReturned;
 
-  const _TenantCard({required this.tenant});
+  const _TenantCard({required this.tenant, required this.onReturned});
 
   @override
   Widget build(BuildContext context) {
@@ -922,10 +959,14 @@ class _TenantCard extends StatelessWidget {
       ),
       subtitle: Text(tenant.phone),
       trailing: const Icon(Iconsax.arrow_right_3, size: 16),
-      onTap: () {
-        context.push(
+      onTap: () async {
+        await context.push(
           RouteNames.tenantDetails.replaceFirst(':tenantId', tenant.id),
         );
+        if (!context.mounted) {
+          return;
+        }
+        onReturned();
       },
     );
   }
@@ -1034,7 +1075,7 @@ class _PropertyInfoOverview extends StatelessWidget {
             const SizedBox(height: 12),
             Text(
               property.description?.trim().isNotEmpty == true
-                  ? property.description!
+                  ? property.description!.trim()
                   : 'No instructions or description added for this property.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,

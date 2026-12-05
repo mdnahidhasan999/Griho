@@ -11,7 +11,7 @@ class StartNewTenancy {
     required String propertyId,
     required String unitId,
     required double amount,
-  }) async {
+  }) {
     final normalizedTenantId = tenantId.trim();
     final normalizedPropertyId = propertyId.trim();
     final normalizedUnitId = unitId.trim();
@@ -28,8 +28,10 @@ class StartNewTenancy {
       throw ArgumentError('Unit ID cannot be empty.');
     }
 
-    if (amount <= 0) {
-      throw ArgumentError('Rent amount must be greater than zero.');
+    if (amount.isNaN || amount.isInfinite || amount <= 0) {
+      throw ArgumentError(
+        'Rent amount must be a valid number greater than zero.',
+      );
     }
 
     return _repository.startNewTenancy(

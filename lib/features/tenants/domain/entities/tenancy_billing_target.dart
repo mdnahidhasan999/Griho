@@ -36,10 +36,10 @@ class TenancyBillingTarget {
       tenantId: tenantId ?? this.tenantId,
       tenantUserId: identical(tenantUserId, _keep)
           ? this.tenantUserId
-          : tenantUserId as String?,
+          : (tenantUserId is String ? tenantUserId : null),
       tenancyHistoryId: identical(tenancyHistoryId, _keep)
           ? this.tenancyHistoryId
-          : tenancyHistoryId as String?,
+          : (tenancyHistoryId is String ? tenancyHistoryId : null),
       tenancyStart: tenancyStart ?? this.tenancyStart,
       tenancyEnd: tenancyEnd ?? this.tenancyEnd,
     );

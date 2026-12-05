@@ -7,40 +7,58 @@ class CreateOrUpdateTenantAccess {
   const CreateOrUpdateTenantAccess(this._repository);
 
   Future<void> call(TenantAccess access) async {
-    if (access.id.trim().isEmpty) {
+    final normalizedId = access.id.trim();
+    final normalizedUserId = access.userId.trim();
+    final normalizedTenantId = access.tenantId.trim();
+    final normalizedOwnerId = access.ownerId.trim();
+    final normalizedPropertyId = access.propertyId.trim();
+    final normalizedUnitId = access.unitId.trim();
+
+    if (normalizedId.isEmpty) {
       throw ArgumentError('Tenant access ID cannot be empty.');
     }
 
-    if (access.userId.trim().isEmpty) {
+    if (normalizedUserId.isEmpty) {
       throw ArgumentError('Tenant user ID cannot be empty.');
     }
 
-    if (access.tenantId.trim().isEmpty) {
+    if (normalizedTenantId.isEmpty) {
       throw ArgumentError('Tenant ID cannot be empty.');
     }
 
-    if (access.ownerId.trim().isEmpty) {
+    if (normalizedOwnerId.isEmpty) {
       throw ArgumentError('Owner ID cannot be empty.');
     }
 
-    if (access.propertyId.trim().isEmpty) {
+    if (normalizedPropertyId.isEmpty) {
       throw ArgumentError('Property ID cannot be empty.');
     }
 
-    if (access.unitId.trim().isEmpty) {
+    if (normalizedUnitId.isEmpty) {
       throw ArgumentError('Unit ID cannot be empty.');
     }
 
-    final invitationId = access.invitationId?.trim();
+    final rawInvitationId = access.invitationId;
+    final normalizedInvitationId = rawInvitationId?.trim();
 
-    if (invitationId != null && invitationId.isEmpty) {
+    if (rawInvitationId != null && normalizedInvitationId!.isEmpty) {
       throw ArgumentError('Invitation ID cannot be empty.');
     }
 
-    if (access.id.trim() != access.userId.trim()) {
+    if (normalizedId != normalizedUserId) {
       throw ArgumentError('Tenant access document ID must match the user ID.');
     }
 
-    await _repository.createOrUpdateTenantAccess(access);
+    final normalizedAccess = access.copyWith(
+      id: normalizedId,
+      userId: normalizedUserId,
+      tenantId: normalizedTenantId,
+      ownerId: normalizedOwnerId,
+      propertyId: normalizedPropertyId,
+      unitId: normalizedUnitId,
+      invitationId: normalizedInvitationId,
+    );
+
+    await _repository.createOrUpdateTenantAccess(normalizedAccess);
   }
 }

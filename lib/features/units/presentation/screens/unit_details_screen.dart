@@ -1,5 +1,4 @@
 // noinspection SpellCheckingInspection
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,7 +8,6 @@ import '../../../../core/design_system/design_system.dart';
 import '../../../properties/domain/entities/property.dart';
 import '../../../properties/presentation/providers/property_provider.dart';
 import '../../../rents/presentation/providers/rent_rate_provider.dart';
-import '../../../tenants/data/models/tenant_model.dart';
 import '../../../tenants/domain/entities/tenancy_history.dart';
 import '../../../tenants/domain/entities/tenant.dart';
 import '../../../tenants/presentation/controllers/tenant_controller.dart';
@@ -32,7 +30,7 @@ class UnitDetailsScreen extends ConsumerStatefulWidget {
 
 class _UnitDetailsScreenState extends ConsumerState<UnitDetailsScreen> {
   Unit? _unit;
-  List<Tenant> _activeTenants = [];
+  List<Tenant> _activeTenants = const <Tenant>[];
 
   bool _isLoading = true;
   bool _isDeleting = false;
@@ -45,35 +43,38 @@ class _UnitDetailsScreenState extends ConsumerState<UnitDetailsScreen> {
   }
 
   Future<void> _loadUnit({bool forceRefresh = true}) async {
+    final normalizedUnitId = widget.unitId.trim();
+    if (normalizedUnitId.isEmpty) {
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Invalid unit ID.';
+      });
+      return;
+    }
+
+    if (forceRefresh) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
+
     try {
       final unit = forceRefresh
-          ? await ref.read(getUnitProvider)(widget.unitId)
-          : await ref.read(unitByIdProvider(widget.unitId).future);
+          ? await ref.read(getUnitProvider)(normalizedUnitId)
+          : await ref.read(unitByIdProvider(normalizedUnitId).future);
 
       if (!mounted) {
         return;
       }
 
-      List<Tenant> activeTenants = [];
+      List<Tenant> activeTenants = const <Tenant>[];
 
       if (unit != null) {
         final getActiveTenantsByUnitId = ref.read(
           getActiveTenantsByUnitIdProvider,
         );
         activeTenants = await getActiveTenantsByUnitId(unit.id);
-
-        if (activeTenants.isEmpty && unit.status == UnitStatus.occupied) {
-          final snap = await FirebaseFirestore.instance
-              .collection('tenants')
-              .where('unitId', isEqualTo: unit.id)
-              .where('status', isEqualTo: 'active')
-              .limit(10)
-              .get();
-
-          activeTenants = snap.docs
-              .map((doc) => TenantModel.fromFirestore(doc))
-              .toList();
-        }
       }
 
       if (!mounted) {
@@ -82,7 +83,7 @@ class _UnitDetailsScreenState extends ConsumerState<UnitDetailsScreen> {
 
       setState(() {
         _unit = unit;
-        _activeTenants = activeTenants;
+        _activeTenants = List<Tenant>.unmodifiable(activeTenants);
         _isLoading = false;
         _errorMessage = null;
       });
@@ -374,7 +375,7 @@ class _UnitDetails extends ConsumerWidget {
               _InfoRow(
                 label: 'Custom Name',
                 value: unit.name?.trim().isNotEmpty == true
-                    ? unit.name!
+                    ? unit.name!.trim()
                     : 'Not provided',
               ),
               const SizedBox(height: 10),
@@ -461,7 +462,7 @@ class _HeroUnitHeader extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       unit.name?.trim().isNotEmpty == true
-                          ? unit.name!
+                          ? unit.name!.trim()
                           : 'Residential Unit Space',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
@@ -691,11 +692,7 @@ class _TenantTile extends StatelessWidget {
                       children: [
                         _TenantStatusChip(status: tenant.status),
                         const SizedBox(width: 6),
-                        _AccountStatusChip(
-                          label: tenant.userId != null
-                              ? 'Registered'
-                              : 'Not registered',
-                        ),
+                        _AccountStatusChip(isRegistered: tenant.userId != null),
                       ],
                     ),
                   ],
@@ -1028,15 +1025,14 @@ class _TenantStatusChip extends StatelessWidget {
 }
 
 class _AccountStatusChip extends StatelessWidget {
-  final String label;
+  final bool isRegistered;
 
-  const _AccountStatusChip({required this.label});
+  const _AccountStatusChip({required this.isRegistered});
 
   @override
   Widget build(BuildContext context) {
-    final isRegistered =
-        label.toLowerCase().contains('registered') &&
-        !label.toLowerCase().contains('not');
+    final theme = Theme.of(context);
+    final label = isRegistered ? 'Registered' : 'Not registered';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1044,7 +1040,7 @@ class _AccountStatusChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         color: isRegistered
             ? GrihoColors.emerald.withValues(alpha: 0.14)
-            : Theme.of(context).colorScheme.surfaceContainerHighest,
+            : theme.colorScheme.surfaceContainerHighest,
       ),
       child: Text(
         label,
@@ -1053,7 +1049,7 @@ class _AccountStatusChip extends StatelessWidget {
           fontWeight: FontWeight.w700,
           color: isRegistered
               ? GrihoColors.emerald
-              : Theme.of(context).colorScheme.onSurfaceVariant,
+              : theme.colorScheme.onSurfaceVariant,
         ),
       ),
     );
@@ -1122,10 +1118,14 @@ class _HistoryDetailRow extends StatelessWidget {
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
-          Text(
-            value,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontWeight: FontWeight.w700,
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],

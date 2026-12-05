@@ -8,9 +8,13 @@ final tenantByPhoneProvider = FutureProvider.family<Tenant?, String>((
   ref,
   phone,
 ) async {
-  final repository = ref.read(tenantRepositoryProvider);
+  final normalizedPhone = phone.trim();
+  if (normalizedPhone.isEmpty) {
+    return null;
+  }
 
+  final repository = ref.watch(tenantRepositoryProvider);
   final ownerId = CurrentUserService().requiredUid;
 
-  return repository.findTenantByPhone(phone: phone, ownerId: ownerId);
+  return repository.findTenantByPhone(phone: normalizedPhone, ownerId: ownerId);
 });

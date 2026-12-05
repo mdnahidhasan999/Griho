@@ -61,7 +61,6 @@ class TenantAccountLinkController extends Notifier<TenantAccountLinkState> {
       state = state.copyWith(
         isLoading: false,
         errorMessage: _cleanError(error),
-        completed: false,
       );
 
       return false;
@@ -73,6 +72,14 @@ class TenantAccountLinkController extends Notifier<TenantAccountLinkState> {
   }
 
   String _cleanError(Object error) {
+    if (error is ArgumentError) {
+      final dynamic errorMessage = error.message;
+      if (errorMessage != null && errorMessage.toString().trim().isNotEmpty) {
+        return errorMessage.toString();
+      }
+      return 'Invalid invitation details.';
+    }
+
     final message = error.toString();
     if (message.startsWith('Exception: ')) {
       return message.substring('Exception: '.length);

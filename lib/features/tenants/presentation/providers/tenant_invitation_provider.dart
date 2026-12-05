@@ -151,7 +151,9 @@ final tenantInvitationsProvider =
 
       final repository = ref.watch(tenantInvitationRepositoryProvider);
 
-      return repository.watchInvitationsByTenantId(normalizedTenantId);
+      return repository
+          .watchInvitationsByTenantId(normalizedTenantId)
+          .map(List<TenantInvitation>.unmodifiable);
     });
 
 // ================================================================
@@ -177,13 +179,17 @@ final pendingTenantInvitationStreamProvider =
 
 final tenantInvitationsByPhoneProvider =
     StreamProvider.family<List<TenantInvitation>, String>((ref, phone) {
-      if (phone.trim().isEmpty) {
+      final normalizedPhone = phone.trim();
+
+      if (normalizedPhone.isEmpty) {
         return Stream.value(const <TenantInvitation>[]);
       }
 
       final dataSource = ref.watch(tenantInvitationDataSourceProvider);
 
-      return dataSource.watchInvitationsByPhone(phone);
+      return dataSource
+          .watchInvitationsByPhone(normalizedPhone)
+          .map(List<TenantInvitation>.unmodifiable);
     });
 
 // ================================================================
@@ -197,13 +203,15 @@ final tenantInvitationsByPhoneProvider =
 
 final pendingTenantInvitationByEmailProvider =
     FutureProvider.family<TenantInvitation?, String>((ref, email) {
-      if (email.trim().isEmpty) {
+      final normalizedEmail = email.trim();
+
+      if (normalizedEmail.isEmpty) {
         return Future.value(null);
       }
 
       final repository = ref.watch(tenantInvitationRepositoryProvider);
 
-      return repository.getPendingInvitationByEmail(email);
+      return repository.getPendingInvitationByEmail(normalizedEmail);
     });
 
 // ================================================================
@@ -216,13 +224,15 @@ final pendingTenantInvitationByEmailProvider =
 
 final pendingTenantInvitationByGrihoIdProvider =
     FutureProvider.family<TenantInvitation?, String>((ref, grihoId) {
-      if (grihoId.trim().isEmpty) {
+      final normalizedGrihoId = grihoId.trim();
+
+      if (normalizedGrihoId.isEmpty) {
         return Future.value(null);
       }
 
       final repository = ref.watch(tenantInvitationRepositoryProvider);
 
-      return repository.getPendingInvitationByGrihoId(grihoId);
+      return repository.getPendingInvitationByGrihoId(normalizedGrihoId);
     });
 
 // ================================================================

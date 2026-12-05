@@ -21,6 +21,8 @@ class PaymentWorkflowDataSource {
   final FirebaseFirestore _firestore;
   final FirebaseAuth _auth;
 
+  static const double _amountTolerance = 0.001;
+
   CollectionReference<JsonMap> get _payments =>
       _firestore.collection('paymentTransactions');
 
@@ -34,9 +36,15 @@ class PaymentWorkflowDataSource {
     return _firestore.collection(collectionName);
   }
 
-  String _normalizeBillCollection(String? value) {
-    final normalized = value?.trim();
-    if (normalized == null || normalized.isEmpty) {
+  String _normalizeBillCollection(Object? value) {
+    if (value == null) {
+      return 'monthlyBills';
+    }
+    if (value is! String) {
+      throw StateError('Invalid bill collection data.');
+    }
+    final normalized = value.trim();
+    if (normalized.isEmpty) {
       return 'monthlyBills';
     }
     if (normalized != 'monthlyBills' && normalized != 'monthlyRents') {
@@ -47,13 +55,14 @@ class PaymentWorkflowDataSource {
 
   String get _currentUid {
     final user = _auth.currentUser;
-    if (user == null) {
+    if (user == null || user.uid.trim().isEmpty) {
       throw StateError('Please sign in before continuing.');
     }
-    return user.uid;
+    return user.uid.trim();
   }
 
   Future<bool> _canReviewPropertyPayment({
+    required Transaction transaction,
     required String uid,
     required String ownerId,
     required String propertyId,
@@ -61,8 +70,16 @@ class PaymentWorkflowDataSource {
     if (uid == ownerId) {
       return true;
     }
-    final accessDoc = await _managerAccess.doc('${uid}_$propertyId').get();
-    return accessDoc.exists && accessDoc.data()?['status'] == 'active';
+    if (propertyId.isEmpty) {
+      return false;
+    }
+    final accessDoc = await transaction.get(
+      _managerAccess.doc('${uid}_$propertyId'),
+    );
+    final status = (accessDoc.data()?['status'] as String?)
+        ?.trim()
+        .toLowerCase();
+    return accessDoc.exists && status == 'active';
   }
 
   double _readAmount(JsonMap data, String field, {double? defaultValue}) {
@@ -80,6 +97,21 @@ class PaymentWorkflowDataSource {
     return amount;
   }
 
+  double _normalizeCurrency(double value) {
+    if (value.abs() <= 0.0005) {
+      return 0.0;
+    }
+    return (value * 10000).roundToDouble() / 10000;
+  }
+
+  double _computeRemainingPending(double pendingAmount, double paymentAmount) {
+    final remaining = pendingAmount - paymentAmount;
+    if (remaining <= _amountTolerance) {
+      return 0.0;
+    }
+    return _normalizeCurrency(remaining);
+  }
+
   bool _isClosedBill(JsonMap bill) {
     final status = bill['status'];
     return status == MonthlyBillStatus.paid.name ||
@@ -95,7 +127,7 @@ class PaymentWorkflowDataSource {
     if (billAmount <= 0 ||
         paidAmount < 0 ||
         pendingAmount < 0 ||
-        paidAmount + pendingAmount > billAmount + 0.001) {
+        paidAmount + pendingAmount > billAmount + _amountTolerance) {
       throw StateError('Bill amount data is invalid.');
     }
 
@@ -104,7 +136,7 @@ class PaymentWorkflowDataSource {
     }
 
     final remaining = billAmount - paidAmount - pendingAmount;
-    if (remaining <= 0 || requestedAmount > remaining + 0.001) {
+    if (remaining <= 0 || requestedAmount > remaining + _amountTolerance) {
       throw StateError('Payment exceeds the remaining payable balance.');
     }
   }
@@ -130,6 +162,17 @@ class PaymentWorkflowDataSource {
     return normalized;
   }
 
+  String _requiredTrimmedString(Object? value, String errorMessage) {
+    if (value is! String) {
+      throw StateError(errorMessage);
+    }
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      throw StateError(errorMessage);
+    }
+    return trimmed;
+  }
+
   // ------------------------------------------------------------
   // SUBMIT SINGLE PAYMENT
   // ------------------------------------------------------------
@@ -143,16 +186,26 @@ class PaymentWorkflowDataSource {
     String? batchId,
     String? proofUrl,
   }) async {
+    final normalizedBillId = billId.trim();
+    if (normalizedBillId.isEmpty) {
+      throw ArgumentError('Bill ID is required.');
+    }
+
     final result = await submitPayments(
-      amountsByBillId: {billId: amount},
-      collectionsByBillId: {billId: billCollection},
+      amountsByBillId: {normalizedBillId: amount},
+      collectionsByBillId: {normalizedBillId: billCollection},
       method: method,
       reference: reference,
       note: note,
       batchId: batchId,
       proofUrl: proofUrl,
     );
-    return result[billId.trim()]!;
+
+    final paymentId = result[normalizedBillId];
+    if (paymentId == null) {
+      throw StateError('Unable to create payment record.');
+    }
+    return paymentId;
   }
 
   // ------------------------------------------------------------
@@ -181,20 +234,23 @@ class PaymentWorkflowDataSource {
       throw ArgumentError('Every selected bill must have a collection name.');
     }
 
-    final normalizedBatchId = batchId?.trim().isNotEmpty == true
-        ? batchId!.trim()
-        : _payments.doc().id;
+    final normalizedBatchId = _cleanOptional(batchId) ?? _payments.doc().id;
 
     String grihoId = '—';
     String tenantName = 'Resident';
     final userDoc = await _firestore.collection('users').doc(uid).get();
-    if (userDoc.exists && userDoc.data() != null) {
-      final uData = userDoc.data()!;
-      grihoId = (uData['publicId'] ?? uData['phoneNumber'] ?? '—').toString();
-      tenantName = (uData['name'] ?? 'Resident').toString();
+    final uData = userDoc.data();
+    if (userDoc.exists && uData != null) {
+      grihoId =
+          _cleanOptional(uData['publicId']?.toString()) ??
+          _cleanOptional(uData['phoneNumber']?.toString()) ??
+          '—';
+      tenantName = _cleanOptional(uData['name']?.toString()) ?? 'Resident';
     }
 
     final entries = <_PreparedPaymentItem>[];
+    final seenBillTargets = <String>{};
+
     for (final entry in amountsByBillId.entries) {
       final normalizedBillId = entry.key.trim();
       if (normalizedBillId.isEmpty) {
@@ -210,6 +266,13 @@ class PaymentWorkflowDataSource {
         collectionsByBillId[entry.key],
       );
 
+      final targetKey = '$normalizedCollection/$normalizedBillId';
+      if (!seenBillTargets.add(targetKey)) {
+        throw ArgumentError(
+          'Duplicate bill selected in the same payment batch: $normalizedBillId.',
+        );
+      }
+
       entries.add(
         _PreparedPaymentItem(
           billId: normalizedBillId,
@@ -221,12 +284,11 @@ class PaymentWorkflowDataSource {
       );
     }
 
-    final createdPayments = <String, String>{};
     final cleanedRef = _cleanOptional(reference);
     final cleanedNote = _cleanOptional(note);
     final cleanedProof = _cleanOptional(proofUrl);
 
-    await _firestore.runTransaction((transaction) async {
+    return _firestore.runTransaction<StringMap>((transaction) async {
       // 1. Read every target bill once inside the transaction.
       final billSnapshots = <DocumentSnapshot<JsonMap>>[];
       for (final item in entries) {
@@ -270,24 +332,25 @@ class PaymentWorkflowDataSource {
           requestedAmount: item.requestedAmount,
         );
 
-        final ownerId = bill['ownerId'];
-        final propertyId = bill['propertyId'];
-        final unitId = bill['unitId'];
-        final tenantId = bill['tenantId'];
+        _requiredTrimmedString(
+          bill['ownerId'],
+          'Bill ownership data is invalid.',
+        );
+        final propertyId = _requiredTrimmedString(
+          bill['propertyId'],
+          'Bill ownership data is invalid.',
+        );
+        final unitId = _requiredTrimmedString(
+          bill['unitId'],
+          'Bill ownership data is invalid.',
+        );
+        _requiredTrimmedString(
+          bill['tenantId'],
+          'Bill ownership data is invalid.',
+        );
 
-        if (ownerId is! String ||
-            propertyId is! String ||
-            unitId is! String ||
-            tenantId is! String) {
-          throw StateError('Bill ownership data is invalid.');
-        }
-
-        if (propertyId.trim().isNotEmpty) {
-          uniquePropertyIds.add(propertyId.trim());
-        }
-        if (unitId.trim().isNotEmpty) {
-          uniqueUnitIds.add(unitId.trim());
-        }
+        uniquePropertyIds.add(propertyId);
+        uniqueUnitIds.add(unitId);
 
         validatedBills.add(bill);
       }
@@ -298,8 +361,8 @@ class PaymentWorkflowDataSource {
         final propDoc = await transaction.get(
           _firestore.collection('properties').doc(propertyId),
         );
-        propertyNameCache[propertyId] = (propDoc.data()?['name'] ?? 'Property')
-            .toString();
+        propertyNameCache[propertyId] =
+            _cleanOptional(propDoc.data()?['name']?.toString()) ?? 'Property';
       }
 
       final unitNameCache = <String, String>{};
@@ -307,16 +370,16 @@ class PaymentWorkflowDataSource {
         final unitDoc = await transaction.get(
           _firestore.collection('units').doc(unitId),
         );
-        final uData = unitDoc.data();
+        final unitData = unitDoc.data();
+        final explicitName = _cleanOptional(unitData?['name']?.toString());
+        final unitNumber = _cleanOptional(unitData?['unitNumber']?.toString());
         unitNameCache[unitId] =
-            (uData?['name'] ??
-                    (uData?['unitNumber'] != null
-                        ? 'Unit ${uData?['unitNumber']}'
-                        : 'Unit'))
-                .toString();
+            explicitName ?? (unitNumber != null ? 'Unit $unitNumber' : 'Unit');
       }
 
       // 4. Perform all writes atomically.
+      final createdPayments = <String, String>{};
+
       for (var i = 0; i < entries.length; i++) {
         final item = entries[i];
         final bill = validatedBills[i];
@@ -330,10 +393,12 @@ class PaymentWorkflowDataSource {
         final unitId = (bill['unitId'] as String).trim();
         final billType = item.collectionName == 'monthlyRents'
             ? 'rent'
-            : (bill['type'] ?? 'utility').toString();
+            : (_cleanOptional(bill['type']?.toString()) ?? 'utility');
 
         transaction.update(item.billRef, {
-          'pendingPaymentAmount': pendingAmount + item.requestedAmount,
+          'pendingPaymentAmount': _normalizeCurrency(
+            pendingAmount + item.requestedAmount,
+          ),
           'updatedAt': FieldValue.serverTimestamp(),
         });
 
@@ -369,13 +434,13 @@ class PaymentWorkflowDataSource {
 
         createdPayments[item.billId] = item.paymentRef.id;
       }
-    });
 
-    return createdPayments;
+      return createdPayments;
+    });
   }
 
   // ------------------------------------------------------------
-  // CONFIRM PAYMENT (OWNER OR ACTIVE MANAGER)
+  // CONFIRM PAYMENT (OWNER OR ACTIVE MANAGER - ATOMIC AUTH CHECK)
   // ------------------------------------------------------------
   Future<void> confirmPayment({required String paymentId}) async {
     final uid = _currentUid;
@@ -386,23 +451,6 @@ class PaymentWorkflowDataSource {
     }
 
     final paymentRef = _payments.doc(normalizedPaymentId);
-    final preSnap = await paymentRef.get();
-    if (!preSnap.exists || preSnap.data() == null) {
-      throw StateError('Payment request not found.');
-    }
-
-    final preData = preSnap.data()!;
-    final authorized = await _canReviewPropertyPayment(
-      uid: uid,
-      ownerId: (preData['ownerId'] ?? '').toString(),
-      propertyId: (preData['propertyId'] ?? '').toString(),
-    );
-
-    if (!authorized) {
-      throw StateError(
-        'Only the property owner or an active manager can confirm payment.',
-      );
-    }
 
     await _firestore.runTransaction((transaction) async {
       final paymentSnapshot = await transaction.get(paymentRef);
@@ -411,14 +459,39 @@ class PaymentWorkflowDataSource {
       }
 
       final payment = paymentSnapshot.data()!;
+      final ownerId = _requiredTrimmedString(
+        payment['ownerId'],
+        'Payment request data is invalid.',
+      );
+      final propertyId = _requiredTrimmedString(
+        payment['propertyId'],
+        'Payment request data is invalid.',
+      );
+
+      final authorized = await _canReviewPropertyPayment(
+        transaction: transaction,
+        uid: uid,
+        ownerId: ownerId,
+        propertyId: propertyId,
+      );
+
+      if (!authorized) {
+        throw StateError(
+          'Only the property owner or an active manager can confirm payment.',
+        );
+      }
+
       if (payment['status'] != PaymentReviewStatus.pending.name) {
         throw StateError('This payment has already been reviewed.');
       }
 
-      final billId = payment['billId'];
+      final billId = _requiredTrimmedString(
+        payment['billId'],
+        'Payment request data is invalid.',
+      );
       final paymentAmountValue = payment['amount'];
 
-      if (billId is! String || billId.isEmpty || paymentAmountValue is! num) {
+      if (paymentAmountValue is! num) {
         throw StateError('Payment request data is invalid.');
       }
 
@@ -428,7 +501,7 @@ class PaymentWorkflowDataSource {
       }
 
       final billCollection = _normalizeBillCollection(
-        payment['billCollection'] as String?,
+        payment['billCollection'],
       );
 
       final billRef = _billCollection(billCollection).doc(billId);
@@ -457,20 +530,21 @@ class PaymentWorkflowDataSource {
         defaultValue: 0,
       );
 
-      if (pendingAmount + 0.001 < paymentAmount) {
+      if (pendingAmount + _amountTolerance < paymentAmount) {
         throw StateError('Payment reservation data is invalid.');
       }
 
-      if (paidAmount + paymentAmount > billAmount + 0.001) {
+      if (paidAmount + paymentAmount > billAmount + _amountTolerance) {
         throw StateError('Payment exceeds the remaining bill balance.');
       }
 
-      final newPaidAmount = paidAmount + paymentAmount;
-      final newPendingAmount = (pendingAmount - paymentAmount)
-          .clamp(0.0, double.infinity)
-          .toDouble();
+      final newPaidAmount = _normalizeCurrency(paidAmount + paymentAmount);
+      final newPendingAmount = _computeRemainingPending(
+        pendingAmount,
+        paymentAmount,
+      );
 
-      final fullyPaid = newPaidAmount >= billAmount - 0.001;
+      final fullyPaid = newPaidAmount >= billAmount - _amountTolerance;
 
       transaction.update(billRef, {
         'paidAmount': fullyPaid ? billAmount : newPaidAmount,
@@ -493,7 +567,7 @@ class PaymentWorkflowDataSource {
   }
 
   // ------------------------------------------------------------
-  // REJECT PAYMENT (OWNER OR ACTIVE MANAGER)
+  // REJECT PAYMENT (OWNER OR ACTIVE MANAGER - ATOMIC AUTH CHECK)
   // ------------------------------------------------------------
   Future<void> rejectPayment({
     required String paymentId,
@@ -511,23 +585,6 @@ class PaymentWorkflowDataSource {
     }
 
     final paymentRef = _payments.doc(normalizedPaymentId);
-    final preSnap = await paymentRef.get();
-    if (!preSnap.exists || preSnap.data() == null) {
-      throw StateError('Payment request not found.');
-    }
-
-    final preData = preSnap.data()!;
-    final authorized = await _canReviewPropertyPayment(
-      uid: uid,
-      ownerId: (preData['ownerId'] ?? '').toString(),
-      propertyId: (preData['propertyId'] ?? '').toString(),
-    );
-
-    if (!authorized) {
-      throw StateError(
-        'Only the property owner or an active manager can reject payment.',
-      );
-    }
 
     await _firestore.runTransaction((transaction) async {
       final paymentSnapshot = await transaction.get(paymentRef);
@@ -536,14 +593,39 @@ class PaymentWorkflowDataSource {
       }
 
       final payment = paymentSnapshot.data()!;
+      final ownerId = _requiredTrimmedString(
+        payment['ownerId'],
+        'Payment request data is invalid.',
+      );
+      final propertyId = _requiredTrimmedString(
+        payment['propertyId'],
+        'Payment request data is invalid.',
+      );
+
+      final authorized = await _canReviewPropertyPayment(
+        transaction: transaction,
+        uid: uid,
+        ownerId: ownerId,
+        propertyId: propertyId,
+      );
+
+      if (!authorized) {
+        throw StateError(
+          'Only the property owner or an active manager can reject payment.',
+        );
+      }
+
       if (payment['status'] != PaymentReviewStatus.pending.name) {
         throw StateError('This payment has already been reviewed.');
       }
 
-      final billId = payment['billId'];
+      final billId = _requiredTrimmedString(
+        payment['billId'],
+        'Payment request data is invalid.',
+      );
       final paymentAmountValue = payment['amount'];
 
-      if (billId is! String || billId.isEmpty || paymentAmountValue is! num) {
+      if (paymentAmountValue is! num) {
         throw StateError('Payment request data is invalid.');
       }
 
@@ -553,7 +635,7 @@ class PaymentWorkflowDataSource {
       }
 
       final billCollection = _normalizeBillCollection(
-        payment['billCollection'] as String?,
+        payment['billCollection'],
       );
 
       final billRef = _billCollection(billCollection).doc(billId);
@@ -573,13 +655,14 @@ class PaymentWorkflowDataSource {
           defaultValue: 0,
         );
 
-        if (pendingAmount + 0.001 < paymentAmount) {
+        if (pendingAmount + _amountTolerance < paymentAmount) {
           throw StateError('Payment reservation data is invalid.');
         }
 
-        final newPendingAmount = (pendingAmount - paymentAmount)
-            .clamp(0.0, double.infinity)
-            .toDouble();
+        final newPendingAmount = _computeRemainingPending(
+          pendingAmount,
+          paymentAmount,
+        );
 
         transaction.update(billRef, {
           'pendingPaymentAmount': newPendingAmount,
@@ -643,6 +726,7 @@ class PaymentWorkflowDataSource {
     final scopedIds = propertyIds
         .map((id) => id.trim())
         .where((id) => id.isNotEmpty)
+        .toSet()
         .take(10)
         .toList();
 

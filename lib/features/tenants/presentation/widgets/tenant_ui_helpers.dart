@@ -25,7 +25,7 @@ String tenantInitials(String name) {
 }
 
 String formatTenantAmount(num? amount) {
-  if (amount == null) {
+  if (amount == null || !amount.isFinite) {
     return '0';
   }
   if (amount == amount.roundToDouble()) {
@@ -51,14 +51,17 @@ String formatUnitDisplay(Unit? unit, {bool includeFloor = true}) {
     return 'Unit not found';
   }
   final name = unit.name?.trim();
+  final unitNumber = unit.unitNumber.trim();
+  final floorNumber = unit.floorNumber.toString().trim();
+
   if (name != null && name.isNotEmpty) {
     return includeFloor
-        ? '$name • Floor ${unit.floorNumber}'
-        : '$name (Unit ${unit.unitNumber})';
+        ? '$name • Floor $floorNumber'
+        : '$name (Unit $unitNumber)';
   }
   return includeFloor
-      ? 'Unit ${unit.unitNumber} • Floor ${unit.floorNumber}'
-      : 'Unit ${unit.unitNumber}';
+      ? 'Unit $unitNumber • Floor $floorNumber'
+      : 'Unit $unitNumber';
 }
 
 String formatInvitationUnit(TenantInvitation invitation) {
@@ -149,6 +152,8 @@ class TenantMetricBadge extends StatelessWidget {
           const SizedBox(height: 5),
           Text(
             value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w800,
             ),
@@ -156,6 +161,8 @@ class TenantMetricBadge extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
@@ -191,13 +198,17 @@ class TenantSectionHeader extends StatelessWidget {
       children: [
         Icon(icon, size: 18, color: color ?? theme.colorScheme.primary),
         const SizedBox(width: 8),
-        Text(
-          title,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w800,
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
           ),
         ),
-        const Spacer(),
+        const SizedBox(width: 8),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
           decoration: BoxDecoration(
@@ -232,9 +243,14 @@ class TenantListCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final unitAsync = ref.watch(unitByIdProvider(tenant.unitId));
+    final unitId = tenant.unitId.trim();
+    final propertyId = tenant.propertyId.trim();
+    final phone = tenant.phone.trim();
+    final email = tenant.email?.trim() ?? '';
+
+    final unitAsync = ref.watch(unitByIdProvider(unitId));
     final propertyAsync = showPropertyBadge
-        ? ref.watch(propertyByIdProvider(tenant.propertyId))
+        ? ref.watch(propertyByIdProvider(propertyId))
         : null;
 
     return Material(
@@ -294,17 +310,20 @@ class TenantListCard extends ConsumerWidget {
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                         const SizedBox(width: 6),
-                        Text(
-                          tenant.phone,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w600,
+                        Expanded(
+                          child: Text(
+                            phone,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    if (tenant.email != null &&
-                        tenant.email!.trim().isNotEmpty) ...[
+                    if (email.isNotEmpty) ...[
                       const SizedBox(height: 3),
                       Row(
                         children: [
@@ -316,7 +335,7 @@ class TenantListCard extends ConsumerWidget {
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              tenant.email!,
+                              email,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodySmall?.copyWith(
@@ -343,7 +362,9 @@ class TenantListCard extends ConsumerWidget {
                             ),
                             data: (Property? property) => _MetaBadge(
                               icon: Iconsax.buildings_2,
-                              text: property?.name ?? 'Unknown Building',
+                              text: property?.name.trim().isNotEmpty == true
+                                  ? property!.name.trim()
+                                  : 'Unknown Building',
                             ),
                           ),
                         unitAsync.when(

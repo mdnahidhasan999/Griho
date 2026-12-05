@@ -9,10 +9,14 @@ String formatRentAmount(num? amount) {
   if (amount == null) {
     return '0';
   }
-  if (amount == amount.roundToDouble()) {
-    return amount.toStringAsFixed(0);
+  final doubleValue = amount.toDouble();
+  if (!doubleValue.isFinite) {
+    return '0';
   }
-  return amount.toStringAsFixed(2);
+  if (doubleValue == doubleValue.roundToDouble()) {
+    return doubleValue.toStringAsFixed(0);
+  }
+  return doubleValue.toStringAsFixed(2);
 }
 
 String formatRentDate(DateTime dateTime) {
@@ -37,7 +41,9 @@ String formatRentMonth(DateTime dateTime) {
     'November',
     'December',
   ];
-  return '${months[dateTime.month - 1]} ${dateTime.year}';
+  final local = dateTime.toLocal();
+  final monthIndex = (local.month - 1).clamp(0, months.length - 1);
+  return '${months[monthIndex]} ${local.year}';
 }
 
 String rentRateSourceLabel(RentRateSource source, {bool detailed = false}) {

@@ -15,6 +15,6 @@ final userByPhoneProvider = FutureProvider.family<AppUser?, String>((
     return null;
   }
 
-  final dataSource = ref.read(userProfileDataSourceProvider);
+  final dataSource = ref.watch(userProfileDataSourceProvider);
   return dataSource.getUserByPhone(normalizedPhone);
 });

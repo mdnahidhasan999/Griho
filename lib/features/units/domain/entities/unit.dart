@@ -1,13 +1,15 @@
+// noinspection SpellCheckingInspection
+import 'package:flutter/foundation.dart';
+
 enum UnitStatus { available, occupied, reserved, inactive }
 
+@immutable
 class Unit {
   final String id;
   final String propertyId;
-
   final int floorNumber;
   final String unitNumber;
   final String? name;
-
   final UnitStatus status;
 
   // Firebase UID of the currently assigned tenant.
@@ -31,6 +33,8 @@ class Unit {
     required this.updatedAt,
   });
 
+  static const Object _keep = Object();
+
   Unit copyWith({
     String? id,
     String? propertyId,
@@ -47,19 +51,47 @@ class Unit {
       propertyId: propertyId ?? this.propertyId,
       floorNumber: floorNumber ?? this.floorNumber,
       unitNumber: unitNumber ?? this.unitNumber,
-
-      name: name == _keep ? this.name : name as String?,
-
+      name: identical(name, _keep) ? this.name : name as String?,
       status: status ?? this.status,
-
-      tenantUserId: tenantUserId == _keep
+      tenantUserId: identical(tenantUserId, _keep)
           ? this.tenantUserId
           : tenantUserId as String?,
-
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
-  static const Object _keep = Object();
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is Unit &&
+        other.id == id &&
+        other.propertyId == propertyId &&
+        other.floorNumber == floorNumber &&
+        other.unitNumber == unitNumber &&
+        other.name == name &&
+        other.status == status &&
+        other.tenantUserId == tenantUserId &&
+        other.createdAt == createdAt &&
+        other.updatedAt == updatedAt;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    propertyId,
+    floorNumber,
+    unitNumber,
+    name,
+    status,
+    tenantUserId,
+    createdAt,
+    updatedAt,
+  );
+
+  @override
+  String toString() =>
+      'Unit(id: $id, propertyId: $propertyId, floorNumber: $floorNumber, '
+      'unitNumber: $unitNumber, name: $name, status: $status, '
+      'tenantUserId: $tenantUserId, createdAt: $createdAt, updatedAt: $updatedAt)';
 }

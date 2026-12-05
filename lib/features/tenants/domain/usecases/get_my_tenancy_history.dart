@@ -6,7 +6,7 @@ class GetMyTenancyHistory {
 
   const GetMyTenancyHistory({required this._repository});
 
-  Future<List<TenancyHistory>> call({required String tenantUserId}) async {
+  Future<List<TenancyHistory>> call({required String tenantUserId}) {
     final normalizedTenantUserId = tenantUserId.trim();
 
     if (normalizedTenantUserId.isEmpty) {

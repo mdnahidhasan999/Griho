@@ -20,6 +20,7 @@ class RentRateRepositoryImpl implements RentRateRepository {
   @override
   Future<RentRate> createInitialRentRate(CreateRentRateRequest request) {
     final now = DateTime.now();
+    final trimmedPreviousId = request.previousRentRateId?.trim();
 
     final rentRate = RentRateModel(
       id: '',
@@ -30,7 +31,10 @@ class RentRateRepositoryImpl implements RentRateRepository {
       effectiveFrom: request.effectiveFrom,
       effectiveTo: null,
       source: request.source,
-      previousRentRateId: request.previousRentRateId,
+      previousRentRateId:
+          (trimmedPreviousId == null || trimmedPreviousId.isEmpty)
+          ? null
+          : trimmedPreviousId,
       nextRentRateId: null,
       createdAt: now,
       updatedAt: now,
@@ -44,7 +48,10 @@ class RentRateRepositoryImpl implements RentRateRepository {
     required String unitId,
     required String ownerId,
   }) {
-    return _dataSource.getCurrentRentRate(unitId: unitId, ownerId: ownerId);
+    return _dataSource.getCurrentRentRate(
+      unitId: unitId.trim(),
+      ownerId: ownerId.trim(),
+    );
   }
 
   @override
@@ -54,8 +61,8 @@ class RentRateRepositoryImpl implements RentRateRepository {
     required DateTime effectiveAt,
   }) {
     return _dataSource.getRentRateApplicableAt(
-      unitId: unitId,
-      ownerId: ownerId,
+      unitId: unitId.trim(),
+      ownerId: ownerId.trim(),
       effectiveAt: effectiveAt,
     );
   }
@@ -66,8 +73,8 @@ class RentRateRepositoryImpl implements RentRateRepository {
     required String ownerId,
   }) {
     return _dataSource.getRentRateHistoryByUnitId(
-      unitId: unitId,
-      ownerId: ownerId,
+      unitId: unitId.trim(),
+      ownerId: ownerId.trim(),
     );
   }
 
@@ -91,7 +98,7 @@ class RentRateRepositoryImpl implements RentRateRepository {
       throw ArgumentError('Floor number must be at least 1.');
     }
 
-    final results = await Future.wait<dynamic>([
+    final (units, propertyRates) = await (
       _unitRepository.getUnitsByFloor(
         propertyId: normalizedPropertyId,
         floorNumber: floorNumber,
@@ -100,28 +107,12 @@ class RentRateRepositoryImpl implements RentRateRepository {
         propertyId: normalizedPropertyId,
         ownerId: normalizedOwnerId,
       ),
-    ]);
+    ).wait;
 
-    final units = results[0] as List<Unit>;
-    if (units.isEmpty) {
-      return [];
-    }
-
-    final propertyRates = results[1] as List<RentRateModel>;
-    final rateByUnitId = {for (final rate in propertyRates) rate.unitId: rate};
-
-    final currentRates = <RentRate>[];
-    for (final unit in units) {
-      final currentRate = rateByUnitId[unit.id];
-      if (currentRate == null) {
-        throw StateError(
-          'No current rent rate exists for unit ${unit.unitNumber}.',
-        );
-      }
-      currentRates.add(currentRate);
-    }
-
-    return currentRates;
+    return _resolveCurrentRatesForUnits(
+      units: units,
+      propertyRates: propertyRates,
+    );
   }
 
   /// Fetches property units + property rates in 2 parallel queries instead of N+1 queries.
@@ -140,25 +131,36 @@ class RentRateRepositoryImpl implements RentRateRepository {
       throw ArgumentError('Owner ID cannot be empty.');
     }
 
-    final results = await Future.wait<dynamic>([
+    final (units, propertyRates) = await (
       _unitRepository.getUnitsByPropertyId(normalizedPropertyId),
       _dataSource.getCurrentRentRatesByProperty(
         propertyId: normalizedPropertyId,
         ownerId: normalizedOwnerId,
       ),
-    ]);
+    ).wait;
 
-    final units = results[0] as List<Unit>;
+    return _resolveCurrentRatesForUnits(
+      units: units,
+      propertyRates: propertyRates,
+    );
+  }
+
+  List<RentRate> _resolveCurrentRatesForUnits({
+    required List<Unit> units,
+    required List<RentRateModel> propertyRates,
+  }) {
     if (units.isEmpty) {
-      return [];
+      return const [];
     }
 
-    final propertyRates = results[1] as List<RentRateModel>;
-    final rateByUnitId = {for (final rate in propertyRates) rate.unitId: rate};
+    final rateByUnitId = <String, RentRateModel>{};
+    for (final rate in propertyRates) {
+      rateByUnitId.putIfAbsent(rate.unitId.trim(), () => rate);
+    }
 
     final currentRates = <RentRate>[];
     for (final unit in units) {
-      final currentRate = rateByUnitId[unit.id];
+      final currentRate = rateByUnitId[unit.id.trim()];
       if (currentRate == null) {
         throw StateError(
           'No current rent rate exists for unit ${unit.unitNumber}.',
@@ -178,8 +180,8 @@ class RentRateRepositoryImpl implements RentRateRepository {
     required DateTime effectiveFrom,
   }) {
     return _dataSource.changeUnitRent(
-      unitId: unitId,
-      ownerId: ownerId,
+      unitId: unitId.trim(),
+      ownerId: ownerId.trim(),
       amount: amount,
       effectiveFrom: effectiveFrom,
     );
@@ -217,11 +219,11 @@ class RentRateRepositoryImpl implements RentRateRepository {
     );
 
     if (currentRates.isEmpty) {
-      return [];
+      return const [];
     }
 
     return _dataSource.changeFloorRent(
-      currentRates: currentRates.map((rate) => rate as RentRateModel).toList(),
+      currentRates: currentRates.cast<RentRateModel>(),
       amount: amount,
       adjustmentType: adjustmentType,
       effectiveFrom: effectiveFrom,
@@ -255,11 +257,11 @@ class RentRateRepositoryImpl implements RentRateRepository {
     );
 
     if (currentRates.isEmpty) {
-      return [];
+      return const [];
     }
 
     return _dataSource.changePropertyRent(
-      currentRates: currentRates.map((rate) => rate as RentRateModel).toList(),
+      currentRates: currentRates.cast<RentRateModel>(),
       amount: amount,
       adjustmentType: adjustmentType,
       effectiveFrom: effectiveFrom,

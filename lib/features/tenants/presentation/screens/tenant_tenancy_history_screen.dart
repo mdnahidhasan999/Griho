@@ -12,6 +12,15 @@ import '../widgets/tenant_ui_helpers.dart';
 class TenantTenancyHistoryScreen extends ConsumerWidget {
   const TenantTenancyHistoryScreen({super.key});
 
+  Future<void> _refreshHistory(WidgetRef ref, String tenantUserId) async {
+    ref.invalidate(myTenancyHistoryProvider(tenantUserId));
+    try {
+      await ref.read(myTenancyHistoryProvider(tenantUserId).future);
+    } catch (_) {
+      // Error state is handled by watching myTenancyHistoryProvider.
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -67,8 +76,7 @@ class TenantTenancyHistoryScreen extends ConsumerWidget {
             subtitle:
                 'There was an error communicating with the server. Please try again.',
             actionLabel: 'Retry',
-            onAction: () =>
-                ref.invalidate(myTenancyHistoryProvider(tenantUserId)),
+            onAction: () => _refreshHistory(ref, tenantUserId),
           ),
         ),
       ),
@@ -87,14 +95,12 @@ class TenantTenancyHistoryScreen extends ConsumerWidget {
           );
         }
 
-        final sorted = List<TenancyHistory>.from(histories)
+        final sortedList = List<TenancyHistory>.from(histories)
           ..sort((a, b) => b.endedAt.compareTo(a.endedAt));
+        final sorted = List<TenancyHistory>.unmodifiable(sortedList);
 
         return RefreshIndicator(
-          onRefresh: () async {
-            ref.invalidate(myTenancyHistoryProvider(tenantUserId));
-            await ref.read(myTenancyHistoryProvider(tenantUserId).future);
-          },
+          onRefresh: () => _refreshHistory(ref, tenantUserId),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
@@ -202,8 +208,10 @@ class _HistoryCard extends StatelessWidget {
     final theme = Theme.of(context);
 
     final unitDisplay = history.unitName?.trim().isNotEmpty == true
-        ? '${history.unitName!} (Unit ${history.unitNumber})'
+        ? '${history.unitName!.trim()} (Unit ${history.unitNumber})'
         : 'Unit ${history.unitNumber}';
+    final propertyCode = history.propertyCode.trim();
+    final address = history.propertyAddress?.trim() ?? '';
 
     return Material(
       color: theme.colorScheme.surfaceContainerLow,
@@ -243,14 +251,16 @@ class _HistoryCard extends StatelessWidget {
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Code: ${history.propertyCode}',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w500,
+                      if (propertyCode.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          'Code: $propertyCode',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
@@ -316,12 +326,12 @@ class _HistoryCard extends StatelessWidget {
               label: 'Unit / Space',
               value: '$unitDisplay • Floor ${history.floorNumber}',
             ),
-            if (history.propertyAddress?.trim().isNotEmpty == true) ...[
+            if (address.isNotEmpty) ...[
               const SizedBox(height: 8),
               _HistoryInfoRow(
                 icon: Iconsax.location,
                 label: 'Address',
-                value: history.propertyAddress!,
+                value: address,
               ),
             ],
             const SizedBox(height: 12),
@@ -390,6 +400,9 @@ class _HistoryCard extends StatelessWidget {
   }
 
   String _formatDuration(DateTime startedAt, DateTime endedAt) {
+    if (endedAt.isBefore(startedAt)) {
+      return 'Less than 1 day';
+    }
     final days = endedAt.difference(startedAt).inDays;
     if (days <= 0) {
       return 'Less than 1 day';

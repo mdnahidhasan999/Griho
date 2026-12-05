@@ -5,7 +5,12 @@ class LinkAndAcceptTenantInvitation {
 
   const LinkAndAcceptTenantInvitation({required this._invitationRepository});
 
-  Future<void> call({required String invitationId}) async {
-    await _invitationRepository.acceptInvitation(invitationId);
+  Future<void> call({required String invitationId}) {
+    final normalizedInvitationId = invitationId.trim();
+    if (normalizedInvitationId.isEmpty) {
+      throw ArgumentError('Invitation ID cannot be empty.');
+    }
+
+    return _invitationRepository.acceptInvitation(normalizedInvitationId);
   }
 }

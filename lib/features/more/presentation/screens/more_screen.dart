@@ -17,45 +17,56 @@ import '../../../invitations/presentation/providers/work_invitations_providers.d
 import '../widgets/more_menu_item.dart';
 import 'profile_hub_screen.dart';
 
+String _normalizeMoreRole(String? role) => (role ?? '').trim().toLowerCase();
+
 /// Cached effective roles provider — avoids querying Firestore on every MoreScreen rebuild.
 final effectiveUserRolesProvider = FutureProvider<List<String>>((ref) async {
   final profile = await ref.watch(currentUserProfileProvider.future);
   if (profile == null) {
-    return const [];
+    return const <String>[];
   }
 
-  final roles = <String>{...profile.availableRoles};
+  final uid = profile.uid.trim();
+  final roles = <String>{
+    for (final r in profile.availableRoles)
+      if (_normalizeMoreRole(r).isNotEmpty) _normalizeMoreRole(r),
+  };
+
+  if (uid.isEmpty) {
+    return roles.toList();
+  }
+
   final db = FirebaseFirestore.instance;
 
   await Future.wait([
     if (!roles.contains('manager'))
       db
           .collection('managerAccess')
-          .where('userId', isEqualTo: profile.uid)
+          .where('userId', isEqualTo: uid)
           .where('status', isEqualTo: 'active')
           .limit(1)
           .get()
           .then((snap) {
-        if (snap.docs.isNotEmpty) {
-          roles.add('manager');
-        }
-      })
+            if (snap.docs.isNotEmpty) {
+              roles.add('manager');
+            }
+          })
           .catchError((_) {}),
     if (!roles.contains('caretaker') || !roles.contains('electrician'))
       db
           .collection('staffAccess')
-          .where('userId', isEqualTo: profile.uid)
+          .where('userId', isEqualTo: uid)
           .where('status', isEqualTo: 'active')
           .limit(10)
           .get()
           .then((snap) {
-        for (final d in snap.docs) {
-          final r = (d.data()['staffRole'] ?? '').toString();
-          if (r == 'caretaker' || r == 'electrician') {
-            roles.add(r);
-          }
-        }
-      })
+            for (final d in snap.docs) {
+              final r = _normalizeMoreRole(d.data()['staffRole']?.toString());
+              if (r == 'caretaker' || r == 'electrician') {
+                roles.add(r);
+              }
+            }
+          })
           .catchError((_) {}),
   ]);
 
@@ -69,33 +80,48 @@ class MoreScreen extends ConsumerWidget {
     ref.invalidate(currentUserProfileProvider);
     ref.invalidate(effectiveUserRolesProvider);
     ref.invalidate(pendingWorkInvitationsProvider);
-    await ref.read(currentUserProfileProvider.future);
+    try {
+      await ref.read(currentUserProfileProvider.future);
+    } catch (_) {}
   }
 
   void _openProfileHub(BuildContext context) {
+    if (!context.mounted) return;
     Navigator.of(
       context,
     ).push(MaterialPageRoute<void>(builder: (_) => const ProfileHubScreen()));
   }
 
   void _copyPublicId(BuildContext context, String publicId) {
-    if (publicId.trim().isEmpty) return;
-    Clipboard.setData(ClipboardData(text: publicId));
+    final trimmed = publicId.trim();
+    if (trimmed.isEmpty) return;
+    Clipboard.setData(ClipboardData(text: trimmed));
     GrihoFeedback.showSuccess(context, 'Griho ID copied to clipboard.');
   }
 
+  Widget _wrapMenuMaterial(Widget child) {
+    return Material(
+      color: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+
   Future<void> _activateOwnerRole(
-      BuildContext context,
-      WidgetRef ref,
-      String uid,
-      ) async {
+    BuildContext context,
+    WidgetRef ref,
+    String uid,
+  ) async {
+    final trimmedUid = uid.trim();
+    if (trimmedUid.isEmpty) return;
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Become a Property Owner?'),
         content: const Text(
           'Unlock the Owner Console to register your own buildings, manage units, and invite tenants or managers.\n\n'
-              'You will still keep your existing Resident or Manager access and can switch between consoles anytime.',
+          'You will still keep your existing Resident or Manager access and can switch between consoles anytime.',
         ),
         actions: [
           TextButton(
@@ -116,11 +142,14 @@ class MoreScreen extends ConsumerWidget {
     }
 
     try {
-      await FirebaseFirestore.instance.collection('users').doc(uid).update({
-        'availableRoles': FieldValue.arrayUnion(['owner']),
-        'defaultDashboard': 'owner',
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(trimmedUid)
+          .update({
+            'availableRoles': FieldValue.arrayUnion(['owner']),
+            'defaultDashboard': 'owner',
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
 
       ref.invalidate(currentUserProfileProvider);
       ref.invalidate(effectiveUserRolesProvider);
@@ -192,15 +221,23 @@ class MoreScreen extends ConsumerWidget {
             );
           }
 
-          final effectiveRoles =
-              effectiveRolesAsync.value ?? profile.availableRoles;
-          final isOwnerOrManager =
-              profile.defaultDashboard == 'owner' ||
-                  profile.defaultDashboard == 'manager' ||
-                  effectiveRoles.contains('owner') ||
-                  effectiveRoles.contains('manager');
+          final normalizedDefault = _normalizeMoreRole(
+            profile.defaultDashboard,
+          );
+          final rawRoles = effectiveRolesAsync.value ?? profile.availableRoles;
+          final effectiveRoles = rawRoles
+              .map(_normalizeMoreRole)
+              .where((r) => r.isNotEmpty)
+              .toSet()
+              .toList();
 
-          final profileSubtitle = switch (profile.defaultDashboard) {
+          final isOwnerOrManager =
+              normalizedDefault == 'owner' ||
+              normalizedDefault == 'manager' ||
+              effectiveRoles.contains('owner') ||
+              effectiveRoles.contains('manager');
+
+          final profileSubtitle = switch (normalizedDefault) {
             'owner' => 'Edit profile & manage house rules',
             'tenant' => 'Edit profile & view house rules',
             _ => 'Personal info & verified details',
@@ -270,7 +307,7 @@ class MoreScreen extends ConsumerWidget {
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment:
-                                    CrossAxisAlignment.start,
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         profile.name,
@@ -278,40 +315,47 @@ class MoreScreen extends ConsumerWidget {
                                         overflow: TextOverflow.ellipsis,
                                         style: theme.textTheme.titleMedium
                                             ?.copyWith(
-                                          fontWeight: FontWeight.w800,
-                                          color: Colors.white,
-                                        ),
+                                              fontWeight: FontWeight.w800,
+                                              color: Colors.white,
+                                            ),
                                       ),
                                       const SizedBox(height: 2),
                                       Row(
                                         children: [
-                                          Text(
-                                            profile.publicId,
-                                            style: theme.textTheme.bodySmall
-                                                ?.copyWith(
-                                              color:
-                                              GrihoColors.mintWhisper,
-                                              fontWeight: FontWeight.w600,
+                                          Flexible(
+                                            child: Text(
+                                              profile.publicId,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                    color:
+                                                        GrihoColors.mintWhisper,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
                                             ),
                                           ),
-                                          const SizedBox(width: 4),
-                                          InkWell(
-                                            borderRadius: BorderRadius.circular(
-                                              8,
-                                            ),
-                                            onTap: () => _copyPublicId(
-                                              context,
-                                              profile.publicId,
-                                            ),
-                                            child: const Padding(
-                                              padding: EdgeInsets.all(4),
-                                              child: Icon(
-                                                Iconsax.copy,
-                                                size: 14,
-                                                color: GrihoColors.softMint,
+                                          if (profile.publicId
+                                              .trim()
+                                              .isNotEmpty) ...[
+                                            const SizedBox(width: 4),
+                                            InkWell(
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              onTap: () => _copyPublicId(
+                                                context,
+                                                profile.publicId,
+                                              ),
+                                              child: const Padding(
+                                                padding: EdgeInsets.all(4),
+                                                child: Icon(
+                                                  Iconsax.copy,
+                                                  size: 14,
+                                                  color: GrihoColors.softMint,
+                                                ),
                                               ),
                                             ),
-                                          ),
+                                          ],
                                         ],
                                       ),
                                       const SizedBox(height: 8),
@@ -333,7 +377,7 @@ class MoreScreen extends ConsumerWidget {
                                           ),
                                         ),
                                         child: Text(
-                                          'Active Console: ${_roleLabel(profile.defaultDashboard)}',
+                                          'Active Console: ${_roleLabel(normalizedDefault)}',
                                           style: const TextStyle(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w700,
@@ -394,9 +438,7 @@ class MoreScreen extends ConsumerWidget {
                           'Become a Property Owner',
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
-                            color: isDark
-                                ? Colors.white
-                                : GrihoColors.deepTeal,
+                            color: isDark ? Colors.white : GrihoColors.deepTeal,
                           ),
                         ),
                         subtitle: Text(
@@ -425,50 +467,58 @@ class MoreScreen extends ConsumerWidget {
                   title: 'Account',
                   icon: Iconsax.user,
                   children: [
-                    MoreMenuItem(
-                      icon: Iconsax.user_edit,
-                      title: 'Profile',
-                      subtitle: profileSubtitle,
-                      onTap: () => _openProfileHub(context),
-                    ),
-                    const Divider(height: 1),
-                    MoreMenuItem(
-                      icon: Iconsax.lock,
-                      title: 'Change Password',
-                      subtitle: 'Update your account password',
-                      onTap: () => context.push(RouteNames.changePassword),
-                    ),
-                    const Divider(height: 1),
-                    MoreMenuItem(
-                      icon: Iconsax.home_2,
-                      title: 'Default Account',
-                      subtitle: 'Choose your default dashboard',
-                      onTap: () {
-                        _showDefaultAccountDialog(
-                          context,
-                          ref,
-                          profile.uid,
-                          effectiveRoles,
-                          profile.defaultDashboard,
-                        );
-                      },
-                    ),
-                    if (effectiveRoles.length > 1) ...[
-                      const Divider(height: 1),
+                    _wrapMenuMaterial(
                       MoreMenuItem(
-                        icon: Iconsax.arrange_square,
-                        title: 'Switch Account Console',
-                        subtitle:
-                        'Switch between your Owner, Manager, Staff & Resident views',
+                        icon: Iconsax.user_edit,
+                        title: 'Profile',
+                        subtitle: profileSubtitle,
+                        onTap: () => _openProfileHub(context),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _wrapMenuMaterial(
+                      MoreMenuItem(
+                        icon: Iconsax.lock,
+                        title: 'Change Password',
+                        subtitle: 'Update your account password',
+                        onTap: () => context.push(RouteNames.changePassword),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _wrapMenuMaterial(
+                      MoreMenuItem(
+                        icon: Iconsax.home_2,
+                        title: 'Default Account',
+                        subtitle: 'Choose your default dashboard',
                         onTap: () {
-                          _showSwitchAccountDialog(
+                          _showDefaultAccountDialog(
                             context,
                             ref,
                             profile.uid,
                             effectiveRoles,
-                            profile.defaultDashboard,
+                            normalizedDefault,
                           );
                         },
+                      ),
+                    ),
+                    if (effectiveRoles.length > 1) ...[
+                      const Divider(height: 1),
+                      _wrapMenuMaterial(
+                        MoreMenuItem(
+                          icon: Iconsax.arrange_square,
+                          title: 'Switch Account Console',
+                          subtitle:
+                              'Switch between your Owner, Manager, Staff & Resident views',
+                          onTap: () {
+                            _showSwitchAccountDialog(
+                              context,
+                              ref,
+                              profile.uid,
+                              effectiveRoles,
+                              normalizedDefault,
+                            );
+                          },
+                        ),
                       ),
                     ],
                   ],
@@ -482,21 +532,26 @@ class MoreScreen extends ConsumerWidget {
                   icon: Iconsax.document_text,
                   children: [
                     if (isOwnerOrManager) ...[
-                      MoreMenuItem(
-                        icon: Iconsax.document_text,
-                        title: 'Activity & Audit Trail',
-                        subtitle:
-                        'Track manager actions, rent changes & billing logs',
-                        onTap: () => context.push(RouteNames.activityLogs),
+                      _wrapMenuMaterial(
+                        MoreMenuItem(
+                          icon: Iconsax.document_text,
+                          title: 'Activity & Audit Trail',
+                          subtitle:
+                              'Track manager actions, rent changes & billing logs',
+                          onTap: () => context.push(RouteNames.activityLogs),
+                        ),
                       ),
                       const Divider(height: 1),
                     ],
                     if (effectiveRoles.contains('owner')) ...[
-                      MoreMenuItem(
-                        icon: Iconsax.people,
-                        title: 'Team & Work Orders',
-                        subtitle: 'Managers, caretakers, electricians & tasks',
-                        onTap: () => context.push(RouteNames.ownerTeam),
+                      _wrapMenuMaterial(
+                        MoreMenuItem(
+                          icon: Iconsax.people,
+                          title: 'Team & Work Orders',
+                          subtitle:
+                              'Managers, caretakers, electricians & tasks',
+                          onTap: () => context.push(RouteNames.ownerTeam),
+                        ),
                       ),
                       const Divider(height: 1),
                     ],
@@ -507,27 +562,31 @@ class MoreScreen extends ConsumerWidget {
                                 .watch(pendingWorkInvitationsProvider)
                                 .value
                                 ?.length ??
-                                0;
-                        return MoreMenuItem(
-                          icon: Iconsax.briefcase,
-                          title: count > 0
-                              ? 'Work Invitations ($count new)'
-                              : 'Work Invitations',
-                          subtitle:
-                          'Manager, caretaker & electrician offers from owners',
-                          onTap: () async {
-                            await context.push(RouteNames.myInvitations);
-                            ref.invalidate(pendingWorkInvitationsProvider);
-                          },
+                            0;
+                        return _wrapMenuMaterial(
+                          MoreMenuItem(
+                            icon: Iconsax.briefcase,
+                            title: count > 0
+                                ? 'Work Invitations ($count new)'
+                                : 'Work Invitations',
+                            subtitle:
+                                'Manager, caretaker & electrician offers from owners',
+                            onTap: () async {
+                              await context.push(RouteNames.myInvitations);
+                              ref.invalidate(pendingWorkInvitationsProvider);
+                            },
+                          ),
                         );
                       },
                     ),
                     const Divider(height: 1),
-                    MoreMenuItem(
-                      icon: Iconsax.sms,
-                      title: 'Tenancy Invitations',
-                      subtitle: 'View your residential invitations',
-                      onTap: () => context.push(RouteNames.tenantInvitations),
+                    _wrapMenuMaterial(
+                      MoreMenuItem(
+                        icon: Iconsax.sms,
+                        title: 'Tenancy Invitations',
+                        subtitle: 'View your residential invitations',
+                        onTap: () => context.push(RouteNames.tenantInvitations),
+                      ),
                     ),
                   ],
                 ),
@@ -539,18 +598,22 @@ class MoreScreen extends ConsumerWidget {
                   title: 'Preferences',
                   icon: Iconsax.setting_2,
                   children: [
-                    MoreMenuItem(
-                      icon: Iconsax.setting_2,
-                      title: 'Settings',
-                      subtitle: 'App preferences & notifications',
-                      onTap: () => _showComingSoon(context, 'Settings'),
+                    _wrapMenuMaterial(
+                      MoreMenuItem(
+                        icon: Iconsax.setting_2,
+                        title: 'Settings',
+                        subtitle: 'App preferences & notifications',
+                        onTap: () => _showComingSoon(context, 'Settings'),
+                      ),
                     ),
                     const Divider(height: 1),
-                    MoreMenuItem(
-                      icon: Iconsax.message_question,
-                      title: 'Help & Support',
-                      subtitle: 'FAQs and customer support',
-                      onTap: () => _showComingSoon(context, 'Help & Support'),
+                    _wrapMenuMaterial(
+                      MoreMenuItem(
+                        icon: Iconsax.message_question,
+                        title: 'Help & Support',
+                        subtitle: 'FAQs and customer support',
+                        onTap: () => _showComingSoon(context, 'Help & Support'),
+                      ),
                     ),
                   ],
                 ),
@@ -588,7 +651,7 @@ class MoreScreen extends ConsumerWidget {
   }
 
   String _roleLabel(String? role) {
-    switch (role) {
+    switch (_normalizeMoreRole(role)) {
       case 'owner':
         return 'Owner';
       case 'tenant':
@@ -605,7 +668,7 @@ class MoreScreen extends ConsumerWidget {
   }
 
   String _routeForRole(String role) {
-    switch (role) {
+    switch (_normalizeMoreRole(role)) {
       case 'owner':
         return RouteNames.ownerHome;
       case 'tenant':
@@ -622,12 +685,12 @@ class MoreScreen extends ConsumerWidget {
   }
 
   Future<void> _showDefaultAccountDialog(
-      BuildContext context,
-      WidgetRef ref,
-      String uid,
-      List<String> availableRoles,
-      String? currentRole,
-      ) async {
+    BuildContext context,
+    WidgetRef ref,
+    String uid,
+    List<String> availableRoles,
+    String? currentRole,
+  ) async {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) {
@@ -663,12 +726,12 @@ class MoreScreen extends ConsumerWidget {
   }
 
   Future<void> _showSwitchAccountDialog(
-      BuildContext context,
-      WidgetRef ref,
-      String uid,
-      List<String> availableRoles,
-      String? currentRole,
-      ) async {
+    BuildContext context,
+    WidgetRef ref,
+    String uid,
+    List<String> availableRoles,
+    String? currentRole,
+  ) async {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) {
@@ -715,16 +778,20 @@ class MoreScreen extends ConsumerWidget {
   }
 
   Future<void> _changeRole(
-      BuildContext context,
-      WidgetRef ref, {
-        required String uid,
-        required String role,
-        required bool openDashboard,
-      }) async {
+    BuildContext context,
+    WidgetRef ref, {
+    required String uid,
+    required String role,
+    required bool openDashboard,
+  }) async {
+    final trimmedUid = uid.trim();
+    final normalizedRole = _normalizeMoreRole(role);
     try {
-      await ref
-          .read(userProfileRepositoryProvider)
-          .updateDefaultDashboard(uid: uid, role: role);
+      if (trimmedUid.isNotEmpty && normalizedRole.isNotEmpty) {
+        await ref
+            .read(userProfileRepositoryProvider)
+            .updateDefaultDashboard(uid: trimmedUid, role: normalizedRole);
+      }
 
       ref.invalidate(currentUserProfileProvider);
 
@@ -733,16 +800,16 @@ class MoreScreen extends ConsumerWidget {
       }
 
       if (openDashboard) {
-        context.go(_routeForRole(role));
+        context.go(_routeForRole(normalizedRole));
       } else {
         GrihoFeedback.showSuccess(
           context,
-          'Default account: ${_roleLabel(role)}',
+          'Default account: ${_roleLabel(normalizedRole)}',
         );
       }
     } catch (_) {
       if (openDashboard && context.mounted) {
-        context.go(_routeForRole(role));
+        context.go(_routeForRole(normalizedRole));
         return;
       }
       if (!context.mounted) {
@@ -778,8 +845,13 @@ class MoreScreen extends ConsumerWidget {
       return;
     }
 
-    await FcmNotificationService.instance.removeTokenOnLogout();
-    await ref.read(authControllerProvider.notifier).signOut();
+    try {
+      await FcmNotificationService.instance.removeTokenOnLogout();
+      await ref.read(authControllerProvider.notifier).signOut();
+    } catch (e) {
+      if (!context.mounted) return;
+      GrihoFeedback.showError(context, 'Unable to sign out: $e');
+    }
   }
 
   void _showComingSoon(BuildContext context, String feature) {
@@ -818,21 +890,24 @@ class _ProfileAvatarState extends State<_ProfileAvatar> {
   }
 
   ImageProvider? _buildProvider(String? url) {
-    if (url == null || url.isEmpty) {
+    final trimmed = (url ?? '').trim();
+    if (trimmed.isEmpty) {
       return null;
     }
-    if (url.startsWith('data:image')) {
+    if (trimmed.startsWith('data:image')) {
       try {
-        final Uint8List bytes = base64Decode(
-          url.substring(url.indexOf(',') + 1),
-        );
+        final commaIndex = trimmed.indexOf(',');
+        if (commaIndex < 0 || commaIndex + 1 >= trimmed.length) {
+          return null;
+        }
+        final Uint8List bytes = base64Decode(trimmed.substring(commaIndex + 1));
         return MemoryImage(bytes);
       } catch (_) {
         return null;
       }
     }
-    if (url.startsWith('http')) {
-      return NetworkImage(url);
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return NetworkImage(trimmed);
     }
     return null;
   }
@@ -840,6 +915,7 @@ class _ProfileAvatarState extends State<_ProfileAvatar> {
   @override
   Widget build(BuildContext context) {
     final provider = _provider;
+    final cleanName = widget.name.trim();
 
     return CircleAvatar(
       radius: 28,
@@ -847,15 +923,13 @@ class _ProfileAvatarState extends State<_ProfileAvatar> {
       backgroundImage: provider,
       child: provider == null
           ? Text(
-        widget.name.trim().isNotEmpty
-            ? widget.name.trim()[0].toUpperCase()
-            : 'G',
-        style: const TextStyle(
-          fontSize: 22,
-          fontWeight: FontWeight.w800,
-          color: GrihoColors.mintWhisper,
-        ),
-      )
+              cleanName.isNotEmpty ? cleanName[0].toUpperCase() : 'G',
+              style: const TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                color: GrihoColors.mintWhisper,
+              ),
+            )
           : null,
     );
   }

@@ -8,16 +8,25 @@ String formatUnitFloorLabel(int floor) {
   if (floor == 0) {
     return 'Ground Floor';
   }
-  if (floor == 1) {
-    return '1st Floor';
+  if (floor < 0) {
+    return 'Lower Level ${floor.abs()}';
   }
-  if (floor == 2) {
-    return '2nd Floor';
+
+  final mod100 = floor % 100;
+  if (mod100 >= 11 && mod100 <= 13) {
+    return '${floor}th Floor';
   }
-  if (floor == 3) {
-    return '3rd Floor';
+
+  switch (floor % 10) {
+    case 1:
+      return '${floor}st Floor';
+    case 2:
+      return '${floor}nd Floor';
+    case 3:
+      return '${floor}rd Floor';
+    default:
+      return '${floor}th Floor';
   }
-  return '$floor-th Floor';
 }
 
 String unitStatusLabel(UnitStatus status, {bool detailed = false}) {

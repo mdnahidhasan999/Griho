@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../entities/property.dart';
 import '../repositories/property_repository.dart';
 
@@ -7,6 +8,12 @@ class GetProperty {
   const GetProperty({required this._repository});
 
   Future<Property?> call(String propertyId) async {
-    return _repository.getPropertyById(propertyId);
+    final normalizedPropertyId = propertyId.trim();
+
+    if (normalizedPropertyId.isEmpty) {
+      return null;
+    }
+
+    return _repository.getPropertyById(normalizedPropertyId);
   }
 }

@@ -380,6 +380,19 @@ class _EditBillingRuleScreenState extends ConsumerState<EditBillingRuleScreen> {
     return null;
   }
 
+  void _invalidateRuleCaches() {
+    final ownerId = _rule.ownerId.trim();
+    final propertyId = _rule.propertyId.trim();
+
+    ref.invalidate(
+      propertyBillingRulesProvider((ownerId: ownerId, propertyId: propertyId)),
+    );
+
+    ref
+        .read(generateMonthlyChargesControllerProvider.notifier)
+        .invalidateMonthSyncLock(ownerId: ownerId, propertyId: propertyId);
+  }
+
   Future<void> _updateBillingRule() async {
     if (_isBusy) {
       return;
@@ -448,12 +461,11 @@ class _EditBillingRuleScreenState extends ConsumerState<EditBillingRuleScreen> {
 
       await ref.read(updateBillingRuleProvider)(request);
 
-      ref
-          .read(generateMonthlyChargesControllerProvider.notifier)
-          .invalidateMonthSyncLock(
-            ownerId: _rule.ownerId,
-            propertyId: _rule.propertyId,
-          );
+      if (!mounted) {
+        return;
+      }
+
+      _invalidateRuleCaches();
 
       await AuditLoggerService.log(
         ownerId: _rule.ownerId,
@@ -527,12 +539,11 @@ class _EditBillingRuleScreenState extends ConsumerState<EditBillingRuleScreen> {
         ownerId: _rule.ownerId,
       );
 
-      ref
-          .read(generateMonthlyChargesControllerProvider.notifier)
-          .invalidateMonthSyncLock(
-            ownerId: _rule.ownerId,
-            propertyId: _rule.propertyId,
-          );
+      if (!mounted) {
+        return;
+      }
+
+      _invalidateRuleCaches();
 
       await AuditLoggerService.log(
         ownerId: _rule.ownerId,
@@ -614,6 +625,12 @@ class _EditBillingRuleScreenState extends ConsumerState<EditBillingRuleScreen> {
     setState(() => _effectiveTo = normalized);
   }
 
+  DateTime _clampMonth(DateTime month, DateTime first, DateTime last) {
+    if (month.isBefore(first)) return first;
+    if (month.isAfter(last)) return last;
+    return month;
+  }
+
   Future<DateTime?> _showMonthPicker({
     required DateTime initialMonth,
     required DateTime firstDate,
@@ -623,13 +640,11 @@ class _EditBillingRuleScreenState extends ConsumerState<EditBillingRuleScreen> {
     final firstMonth = _normalizeMonth(firstDate);
     final lastMonth = _normalizeMonth(lastDate);
 
-    var selectedMonth = _normalizeMonth(initialMonth);
-    if (selectedMonth.isBefore(firstMonth)) {
-      selectedMonth = firstMonth;
-    }
-    if (selectedMonth.isAfter(lastMonth)) {
-      selectedMonth = lastMonth;
-    }
+    var selectedMonth = _clampMonth(
+      _normalizeMonth(initialMonth),
+      firstMonth,
+      lastMonth,
+    );
 
     return showDialog<DateTime>(
       context: context,
@@ -653,10 +668,14 @@ class _EditBillingRuleScreenState extends ConsumerState<EditBillingRuleScreen> {
                               ? null
                               : () {
                                   setDialogState(() {
-                                    selectedMonth = DateTime(
-                                      selectedMonth.year - 1,
-                                      selectedMonth.month,
-                                      1,
+                                    selectedMonth = _clampMonth(
+                                      DateTime(
+                                        selectedMonth.year - 1,
+                                        selectedMonth.month,
+                                        1,
+                                      ),
+                                      firstMonth,
+                                      lastMonth,
                                     );
                                   });
                                 },
@@ -678,10 +697,14 @@ class _EditBillingRuleScreenState extends ConsumerState<EditBillingRuleScreen> {
                               ? null
                               : () {
                                   setDialogState(() {
-                                    selectedMonth = DateTime(
-                                      selectedMonth.year + 1,
-                                      selectedMonth.month,
-                                      1,
+                                    selectedMonth = _clampMonth(
+                                      DateTime(
+                                        selectedMonth.year + 1,
+                                        selectedMonth.month,
+                                        1,
+                                      ),
+                                      firstMonth,
+                                      lastMonth,
                                     );
                                   });
                                 },

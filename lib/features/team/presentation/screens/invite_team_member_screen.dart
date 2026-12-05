@@ -65,6 +65,11 @@ class _InviteTeamMemberScreenState
   String _phoneNumber = '';
   bool _isLoading = false;
 
+  static String? _nonEmptyOrNull(Object? raw) {
+    final value = (raw ?? '').toString().trim();
+    return value.isEmpty ? null : value;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -92,6 +97,9 @@ class _InviteTeamMemberScreenState
 
   Future<void> _send(List<Property> properties) async {
     FocusScope.of(context).unfocus();
+    if (_isLoading) {
+      return;
+    }
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
@@ -156,9 +164,9 @@ class _InviteTeamMemberScreenState
           final doc = await db.collection('phone_lookups').doc(valid).get();
           final d = doc.data();
           if (doc.exists && d != null) {
-            targetUserId = (d['uid'] ?? '').toString().trim();
-            targetGrihoId = (d['publicId'] ?? '').toString().trim();
-            targetEmail = (d['email'] ?? '').toString().trim().toLowerCase();
+            targetUserId = _nonEmptyOrNull(d['uid']);
+            targetGrihoId = _nonEmptyOrNull(d['publicId'])?.toUpperCase();
+            targetEmail = _nonEmptyOrNull(d['email'])?.toLowerCase();
           }
         } catch (_) {}
       } else if (_method == _InviteMethod.email) {
@@ -174,9 +182,9 @@ class _InviteTeamMemberScreenState
               .get();
           final d = doc.data();
           if (doc.exists && d != null) {
-            targetUserId = (d['uid'] ?? '').toString().trim();
-            phone = (d['phoneNumber'] ?? '').toString().trim();
-            targetEmail = (d['email'] ?? '').toString().trim().toLowerCase();
+            targetUserId = _nonEmptyOrNull(d['uid']);
+            phone = _nonEmptyOrNull(d['phoneNumber']);
+            targetEmail = _nonEmptyOrNull(d['email'])?.toLowerCase();
           }
         } catch (_) {}
       }
@@ -185,6 +193,7 @@ class _InviteTeamMemberScreenState
       final docRef = db
           .collection(isManager ? 'managerInvitations' : 'staffInvitations')
           .doc();
+      final trimmedName = _nameController.text.trim();
 
       await docRef.set({
         'id': docRef.id,
@@ -195,7 +204,7 @@ class _InviteTeamMemberScreenState
         'propertyId': property.id,
         'propertyName': property.name,
         'propertyCode': property.propertyCode,
-        'name': _nameController.text.trim(),
+        'name': trimmedName,
         'identifier': identifier,
         'phone': phone,
         'rawPhone': phone != null ? PhoneNumberUtils.clean(phone) : '',
@@ -216,7 +225,7 @@ class _InviteTeamMemberScreenState
         propertyName: property.name,
         category: 'manager',
         actionTitle: '${_roles[_role]!.label} invited',
-        details: '${_nameController.text.trim()} • $identifier',
+        details: '$trimmedName • $identifier (${property.name})',
       );
 
       if (!mounted) {
@@ -320,7 +329,9 @@ class _InviteTeamMemberScreenState
                         ),
                     ],
                     selected: {_role},
-                    onSelectionChanged: (v) => setState(() => _role = v.first),
+                    onSelectionChanged: _isLoading
+                        ? null
+                        : (v) => setState(() => _role = v.first),
                   ),
                   const SizedBox(height: 12),
                   Container(
@@ -379,6 +390,7 @@ class _InviteTeamMemberScreenState
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: _nameController,
+                    enabled: !_isLoading,
                     textCapitalization: TextCapitalization.words,
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
@@ -427,13 +439,15 @@ class _InviteTeamMemberScreenState
                       ),
                     ],
                     selected: {_method},
-                    onSelectionChanged: (v) =>
-                        setState(() => _method = v.first),
+                    onSelectionChanged: _isLoading
+                        ? null
+                        : (v) => setState(() => _method = v.first),
                   ),
                   const SizedBox(height: 16),
                   if (_method == _InviteMethod.phone)
                     IntlPhoneField(
                       controller: _phoneController,
+                      enabled: !_isLoading,
                       initialCountryCode: 'BD',
                       decoration: InputDecoration(
                         labelText: '${info.label} Phone Number *',
@@ -452,6 +466,7 @@ class _InviteTeamMemberScreenState
                   if (_method == _InviteMethod.email)
                     TextFormField(
                       controller: _emailController,
+                      enabled: !_isLoading,
                       keyboardType: TextInputType.emailAddress,
                       textInputAction: TextInputAction.done,
                       decoration: InputDecoration(
@@ -479,6 +494,7 @@ class _InviteTeamMemberScreenState
                   if (_method == _InviteMethod.grihoId)
                     TextFormField(
                       controller: _grihoIdController,
+                      enabled: !_isLoading,
                       textCapitalization: TextCapitalization.characters,
                       textInputAction: TextInputAction.done,
                       decoration: const InputDecoration(

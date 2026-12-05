@@ -8,6 +8,37 @@ class CreateTenant {
   const CreateTenant({required this._repository});
 
   Future<Tenant> call(CreateTenantRequest request) {
-    return _repository.createTenant(request);
+    final normalizedName = request.name.trim();
+    final normalizedPhone = request.phone.trim();
+    final normalizedPropertyId = request.propertyId.trim();
+    final normalizedUnitId = request.unitId.trim();
+
+    if (normalizedName.isEmpty) {
+      throw ArgumentError('Tenant name cannot be empty.');
+    }
+
+    if (normalizedPhone.isEmpty) {
+      throw ArgumentError('Tenant phone number cannot be empty.');
+    }
+
+    if (normalizedPropertyId.isEmpty) {
+      throw ArgumentError('Property ID cannot be empty.');
+    }
+
+    if (normalizedUnitId.isEmpty) {
+      throw ArgumentError('Unit ID cannot be empty.');
+    }
+
+    final normalizedRequest = request.copyWith(
+      name: normalizedName,
+      phone: normalizedPhone,
+      propertyId: normalizedPropertyId,
+      unitId: normalizedUnitId,
+      userId: request.userId?.trim(),
+      email: request.email?.trim(),
+      nidNumber: request.nidNumber?.trim(),
+    );
+
+    return _repository.createTenant(normalizedRequest);
   }
 }

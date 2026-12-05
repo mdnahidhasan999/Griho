@@ -11,6 +11,11 @@ import 'tenant_invitation_receive_screen.dart';
 class TenantHomeInvitationGateScreen extends ConsumerWidget {
   const TenantHomeInvitationGateScreen({super.key});
 
+  void _refreshInvitations(WidgetRef ref) {
+    ref.invalidate(recipientPendingInvitationsProvider);
+    ref.invalidate(recipientInvitationsProvider);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final pendingAsync = ref.watch(recipientPendingInvitationsProvider);
@@ -28,16 +33,16 @@ class TenantHomeInvitationGateScreen extends ConsumerWidget {
               title: 'Unable to Check Invitations',
               subtitle: e.toString(),
               actionLabel: 'Try Again',
-              onAction: () => ref.invalidate(recipientInvitationsProvider),
+              onAction: () => _refreshInvitations(ref),
             ),
           ),
         ),
       ),
       data: (pending) {
-        if (pending.isNotEmpty) {
-          return TenantInvitationReceiveScreen(
-            invitationToken: pending.first.token,
-          );
+        final firstToken = pending.isNotEmpty ? pending.first.token.trim() : '';
+
+        if (firstToken.isNotEmpty) {
+          return TenantInvitationReceiveScreen(invitationToken: firstToken);
         }
 
         final tenantAsync = ref.watch(currentTenantProvider);
@@ -72,7 +77,7 @@ class TenantHomeInvitationGateScreen extends ConsumerWidget {
                         actionLabel: 'Check Again',
                         onAction: () {
                           ref.invalidate(currentTenantProvider);
-                          ref.invalidate(recipientInvitationsProvider);
+                          _refreshInvitations(ref);
                         },
                       ),
                     ),

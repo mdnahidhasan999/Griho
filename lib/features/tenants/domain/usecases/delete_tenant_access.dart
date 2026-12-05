@@ -5,13 +5,13 @@ class DeleteTenantAccess {
 
   const DeleteTenantAccess(this._repository);
 
-  Future<void> call(String userId) async {
+  Future<void> call(String userId) {
     final normalizedUserId = userId.trim();
 
     if (normalizedUserId.isEmpty) {
-      return;
+      return Future<void>.value();
     }
 
-    await _repository.deleteTenantAccess(normalizedUserId);
+    return _repository.deleteTenantAccess(normalizedUserId);
   }
 }

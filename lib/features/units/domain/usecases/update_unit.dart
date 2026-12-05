@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../entities/unit.dart';
 import '../repositories/unit_repository.dart';
 
@@ -7,11 +8,16 @@ class UpdateUnit {
   const UpdateUnit(this._repository);
 
   Future<Unit> call(Unit unit) async {
-    if (unit.id.trim().isEmpty) {
+    final unitId = unit.id.trim();
+    final propertyId = unit.propertyId.trim();
+    final unitNumber = unit.unitNumber.trim();
+    final trimmedName = unit.name?.trim();
+
+    if (unitId.isEmpty) {
       throw ArgumentError('Unit ID cannot be empty.');
     }
 
-    if (unit.propertyId.trim().isEmpty) {
+    if (propertyId.isEmpty) {
       throw ArgumentError('Property ID cannot be empty.');
     }
 
@@ -19,10 +25,17 @@ class UpdateUnit {
       throw ArgumentError('Floor number must be at least 1.');
     }
 
-    if (unit.unitNumber.trim().isEmpty) {
+    if (unitNumber.isEmpty) {
       throw ArgumentError('Unit number cannot be empty.');
     }
 
-    return _repository.updateUnit(unit);
+    final normalizedUnit = unit.copyWith(
+      id: unitId,
+      propertyId: propertyId,
+      unitNumber: unitNumber,
+      name: (trimmedName == null || trimmedName.isEmpty) ? null : trimmedName,
+    );
+
+    return _repository.updateUnit(normalizedUnit);
   }
 }

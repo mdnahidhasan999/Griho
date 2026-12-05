@@ -32,10 +32,15 @@ class RentRateController extends Notifier<AsyncValue<void>> {
 
     try {
       final rentRate = await _createInitialRentRate(request);
+      if (!ref.mounted) {
+        return rentRate;
+      }
       state = const AsyncData(null);
       return rentRate;
     } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
+      if (ref.mounted) {
+        state = AsyncError(error, stackTrace);
+      }
       return null;
     }
   }
@@ -55,10 +60,15 @@ class RentRateController extends Notifier<AsyncValue<void>> {
         amount: amount,
         effectiveFrom: effectiveFrom,
       );
+      if (!ref.mounted) {
+        return rentRate;
+      }
       state = const AsyncData(null);
       return rentRate;
     } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
+      if (ref.mounted) {
+        state = AsyncError(error, stackTrace);
+      }
       return null;
     }
   }
@@ -82,10 +92,15 @@ class RentRateController extends Notifier<AsyncValue<void>> {
         adjustmentType: adjustmentType,
         effectiveFrom: effectiveFrom,
       );
+      if (!ref.mounted) {
+        return rentRates;
+      }
       state = const AsyncData(null);
       return rentRates;
     } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
+      if (ref.mounted) {
+        state = AsyncError(error, stackTrace);
+      }
       return null;
     }
   }
@@ -107,15 +122,23 @@ class RentRateController extends Notifier<AsyncValue<void>> {
         adjustmentType: adjustmentType,
         effectiveFrom: effectiveFrom,
       );
+      if (!ref.mounted) {
+        return rentRates;
+      }
       state = const AsyncData(null);
       return rentRates;
     } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
+      if (ref.mounted) {
+        state = AsyncError(error, stackTrace);
+      }
       return null;
     }
   }
 
   void reset() {
+    if (!ref.mounted) {
+      return;
+    }
     state = const AsyncData(null);
   }
 }

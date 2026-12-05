@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/entities/unit.dart';
@@ -14,6 +15,7 @@ final propertyUnitsProvider = FutureProvider.family<List<Unit>, String>((
   }
 
   final getUnitsByPropertyId = ref.read(getUnitsByPropertyIdProvider);
+  final units = await getUnitsByPropertyId(normalizedPropertyId);
 
-  return getUnitsByPropertyId(normalizedPropertyId);
+  return List<Unit>.unmodifiable(units);
 });

@@ -16,29 +16,41 @@ class ProfileHubScreen extends ConsumerWidget {
   const ProfileHubScreen({super.key});
 
   ImageProvider? _buildAvatarProvider(String? url) {
-    if (url == null || url.isEmpty) return null;
-    if (url.startsWith('data:image')) {
+    final trimmed = (url ?? '').trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('data:image')) {
       try {
-        final Uint8List bytes = base64Decode(
-          url.substring(url.indexOf(',') + 1),
-        );
+        final commaIndex = trimmed.indexOf(',');
+        if (commaIndex < 0 || commaIndex + 1 >= trimmed.length) return null;
+        final Uint8List bytes = base64Decode(trimmed.substring(commaIndex + 1));
         return MemoryImage(bytes);
       } catch (_) {
         return null;
       }
     }
-    if (url.startsWith('http')) return NetworkImage(url);
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return NetworkImage(trimmed);
+    }
     return null;
   }
 
-  String _roleLabel(String? role) => switch (role) {
-    'owner' => 'Owner Console',
-    'tenant' => 'Resident Console',
-    'manager' => 'Manager Console',
-    'caretaker' => 'Caretaker Console',
-    'electrician' => 'Electrician Console',
-    _ => 'Griho Account',
-  };
+  String _roleLabel(String? role) =>
+      switch ((role ?? '').trim().toLowerCase()) {
+        'owner' => 'Owner Console',
+        'tenant' => 'Resident Console',
+        'manager' => 'Manager Console',
+        'caretaker' => 'Caretaker Console',
+        'electrician' => 'Electrician Console',
+        _ => 'Griho Account',
+      };
+
+  Widget _wrapTileMaterial(Widget child) {
+    return Material(
+      color: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -74,9 +86,13 @@ class ProfileHubScreen extends ConsumerWidget {
           }
 
           final avatarProvider = _buildAvatarProvider(profile.photoUrl);
-          final activeRole = profile.defaultDashboard;
+          final activeRole = (profile.defaultDashboard ?? '')
+              .trim()
+              .toLowerCase();
           final isOwnerConsole = activeRole == 'owner';
           final isTenantConsole = activeRole == 'tenant';
+          final cleanName = profile.name.trim();
+          final cleanPhone = (profile.phoneNumber ?? '').trim();
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
@@ -97,15 +113,15 @@ class ProfileHubScreen extends ConsumerWidget {
                       backgroundImage: avatarProvider,
                       child: avatarProvider == null
                           ? Text(
-                        profile.name.trim().isNotEmpty
-                            ? profile.name.trim()[0].toUpperCase()
-                            : 'G',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          color: theme.colorScheme.onPrimaryContainer,
-                        ),
-                      )
+                              cleanName.isNotEmpty
+                                  ? cleanName[0].toUpperCase()
+                                  : 'G',
+                              style: TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w800,
+                                color: theme.colorScheme.onPrimaryContainer,
+                              ),
+                            )
                           : null,
                     ),
                     const SizedBox(width: 14),
@@ -127,10 +143,10 @@ class ProfileHubScreen extends ConsumerWidget {
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          if (profile.phoneNumber?.isNotEmpty == true) ...[
+                          if (cleanPhone.isNotEmpty) ...[
                             const SizedBox(height: 2),
                             Text(
-                              profile.phoneNumber!,
+                              cleanPhone,
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
@@ -172,41 +188,47 @@ class ProfileHubScreen extends ConsumerWidget {
                     : 'Profile',
                 icon: Iconsax.user,
                 children: [
-                  MoreMenuItem(
-                    icon: Iconsax.user_edit,
-                    title: 'Edit Profile',
-                    subtitle: 'Personal info, NID photos & verified details',
-                    onTap: () =>
-                        context.push(RouteNames.editProfile, extra: profile),
+                  _wrapTileMaterial(
+                    MoreMenuItem(
+                      icon: Iconsax.user_edit,
+                      title: 'Edit Profile',
+                      subtitle: 'Personal info, NID photos & verified details',
+                      onTap: () =>
+                          context.push(RouteNames.editProfile, extra: profile),
+                    ),
                   ),
                   if (isOwnerConsole) ...[
                     const Divider(height: 1),
-                    MoreMenuItem(
-                      icon: Iconsax.document_text_1,
-                      title: 'House Rules & Policies',
-                      subtitle: 'Set or edit rules for your tenants',
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const OwnerHouseRulesScreen(),
-                          ),
-                        );
-                      },
+                    _wrapTileMaterial(
+                      MoreMenuItem(
+                        icon: Iconsax.document_text_1,
+                        title: 'House Rules & Policies',
+                        subtitle: 'Set or edit rules for your tenants',
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const OwnerHouseRulesScreen(),
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ],
                   if (isTenantConsole) ...[
                     const Divider(height: 1),
-                    MoreMenuItem(
-                      icon: Iconsax.shield_tick,
-                      title: 'My House Rules',
-                      subtitle: 'View rules set by your landlord',
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const TenantHouseRulesScreen(),
-                          ),
-                        );
-                      },
+                    _wrapTileMaterial(
+                      MoreMenuItem(
+                        icon: Iconsax.shield_tick,
+                        title: 'My House Rules',
+                        subtitle: 'View rules set by your landlord',
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const TenantHouseRulesScreen(),
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ],
                 ],

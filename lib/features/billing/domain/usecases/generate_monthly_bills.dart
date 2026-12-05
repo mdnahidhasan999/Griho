@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../entities/billing_rule.dart';
 import '../entities/create_monthly_bill_request.dart';
 import '../entities/monthly_bill.dart';
@@ -8,10 +9,12 @@ import '../services/billing_rule_resolver.dart';
 class GenerateMonthlyBills {
   final BillingRuleRepository _billingRuleRepository;
   final MonthlyBillRepository _monthlyBillRepository;
+  final BillingRuleResolver _ruleResolver;
 
   const GenerateMonthlyBills({
     required this._billingRuleRepository,
     required this._monthlyBillRepository,
+    this._ruleResolver = const BillingRuleResolver(),
   });
 
   Future<List<MonthlyBill>> call({
@@ -38,13 +41,22 @@ class GenerateMonthlyBills {
       throw ArgumentError('Property ID cannot be empty.');
     }
 
-    if (!billingPeriodEnd.isAfter(billingPeriodStart)) {
+    final normalizedPeriodStart = _normalizeMonthStart(billingPeriodStart);
+    final normalizedPeriodEnd = _normalizeMonthStart(billingPeriodEnd);
+
+    if (!normalizedPeriodEnd.isAfter(normalizedPeriodStart)) {
       throw ArgumentError(
         'Billing period end must be after billing period start.',
       );
     }
 
-    if (dueDate.isBefore(billingPeriodStart)) {
+    final normalizedDueDate = DateTime(
+      dueDate.year,
+      dueDate.month,
+      dueDate.day,
+    );
+
+    if (normalizedDueDate.isBefore(normalizedPeriodStart)) {
       throw ArgumentError('Due date cannot be before billing period start.');
     }
 
@@ -59,19 +71,10 @@ class GenerateMonthlyBills {
     final rules = await _billingRuleRepository.getBillingRulesForPeriod(
       ownerId: normalizedOwnerId,
       propertyId: normalizedPropertyId,
-      date: billingPeriodStart,
+      date: normalizedPeriodStart,
     );
 
     if (rules.isEmpty) {
-      return const [];
-    }
-
-    // Filter rules strictly by Fixed (ongoing) vs Variable (single-month/bounded)
-    final periodActiveRules = rules.where((rule) {
-      return rule.isEffectiveForMonth(billingPeriodStart);
-    }).toList();
-
-    if (periodActiveRules.isEmpty) {
       return const [];
     }
 
@@ -83,7 +86,7 @@ class GenerateMonthlyBills {
         .getMonthlyBillsByPropertyAndPeriod(
           ownerId: normalizedOwnerId,
           propertyId: normalizedPropertyId,
-          billingPeriodStart: billingPeriodStart,
+          billingPeriodStart: normalizedPeriodStart,
         );
 
     final existingBillsByKey = <String, MonthlyBill>{
@@ -108,19 +111,31 @@ class GenerateMonthlyBills {
         continue;
       }
 
-      final applicableRules = _resolveRulesForTarget(
-        rules: periodActiveRules,
-        propertyId: normalizedPropertyId,
-        target: normalizedTarget,
-      );
+      for (final chargeType in BillingChargeType.values) {
+        final resolved = _ruleResolver.resolve(
+          rules: rules,
+          propertyId: normalizedPropertyId,
+          floorId: normalizedTarget.floorId,
+          unitId: normalizedTarget.unitId,
+          tenantId: normalizedTarget.tenantId,
+          chargeType: chargeType,
+          effectiveAt: normalizedPeriodStart,
+        );
 
-      final selectedRules = onlyValueType == null
-          ? applicableRules
-          : applicableRules
-                .where((rule) => rule.valueType == onlyValueType)
-                .toList();
+        if (resolved == null) {
+          continue;
+        }
 
-      for (final rule in selectedRules) {
+        final rule = resolved.rule;
+
+        if (onlyValueType != null && rule.valueType != onlyValueType) {
+          continue;
+        }
+
+        if (!rule.amount.isFinite || rule.amount < 0) {
+          continue;
+        }
+
         final billType = _toMonthlyBillType(rule.chargeType);
 
         if (billType == MonthlyBillType.rent) {
@@ -166,9 +181,9 @@ class GenerateMonthlyBills {
           type: billType,
           valueType: rule.valueType,
           amount: rule.amount,
-          billingPeriodStart: billingPeriodStart,
-          billingPeriodEnd: billingPeriodEnd,
-          dueDate: dueDate,
+          billingPeriodStart: normalizedPeriodStart,
+          billingPeriodEnd: normalizedPeriodEnd,
+          dueDate: normalizedDueDate,
           status: MonthlyBillStatus.unpaid,
         );
 
@@ -190,6 +205,9 @@ class GenerateMonthlyBills {
     return generatedBills;
   }
 
+  DateTime _normalizeMonthStart(DateTime date) =>
+      DateTime(date.year, date.month, 1);
+
   String _buildBillKey({
     required String unitId,
     required String tenantId,
@@ -198,79 +216,14 @@ class GenerateMonthlyBills {
     return '${unitId.trim()}_${tenantId.trim()}_${type.name}';
   }
 
-  List<BillingRule> _resolveRulesForTarget({
-    required List<BillingRule> rules,
-    required String propertyId,
-    required MonthlyBillTarget target,
-  }) {
-    final result = <BillingRule>[];
-
-    for (final chargeType in BillingChargeType.values) {
-      final matchingRules = rules.where((rule) {
-        if (rule.chargeType != chargeType) {
-          return false;
-        }
-
-        return _matchesScope(
-          rule: rule,
-          propertyId: propertyId,
-          target: target,
-        );
-      }).toList();
-
-      if (matchingRules.isEmpty) {
-        continue;
-      }
-
-      matchingRules.sort(BillingRuleResolver.compareRulesByPriority);
-
-      result.add(matchingRules.first);
-    }
-
-    return result;
-  }
-
-  bool _matchesScope({
-    required BillingRule rule,
-    required String propertyId,
-    required MonthlyBillTarget target,
-  }) {
-    switch (rule.scopeType) {
-      case BillingScopeType.property:
-        return rule.scopeId.trim().isEmpty || rule.scopeId.trim() == propertyId;
-
-      case BillingScopeType.floor:
-        return rule.scopeId.trim() == target.floorId;
-
-      case BillingScopeType.unit:
-        return rule.scopeId.trim() == target.unitId;
-
-      case BillingScopeType.tenant:
-        return rule.scopeId.trim() == target.tenantId;
-    }
-  }
-
-  MonthlyBillType _toMonthlyBillType(BillingChargeType type) {
-    switch (type) {
-      case BillingChargeType.water:
-        return MonthlyBillType.water;
-
-      case BillingChargeType.gas:
-        return MonthlyBillType.gas;
-
-      case BillingChargeType.garbage:
-        return MonthlyBillType.garbage;
-
-      case BillingChargeType.serviceCharge:
-        return MonthlyBillType.serviceCharge;
-
-      case BillingChargeType.electricity:
-        return MonthlyBillType.electricity;
-
-      case BillingChargeType.other:
-        return MonthlyBillType.other;
-    }
-  }
+  MonthlyBillType _toMonthlyBillType(BillingChargeType type) => switch (type) {
+    BillingChargeType.water => MonthlyBillType.water,
+    BillingChargeType.gas => MonthlyBillType.gas,
+    BillingChargeType.garbage => MonthlyBillType.garbage,
+    BillingChargeType.serviceCharge => MonthlyBillType.serviceCharge,
+    BillingChargeType.electricity => MonthlyBillType.electricity,
+    BillingChargeType.other => MonthlyBillType.other,
+  };
 
   bool _isDuplicateBillError(StateError error) {
     return error.message.toString().contains(
@@ -323,5 +276,32 @@ class MonthlyBillTarget {
           ? null
           : normalizedTenancyHistoryId,
     );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+
+    return other is MonthlyBillTarget &&
+        other.floorId == floorId &&
+        other.unitId == unitId &&
+        other.tenantId == tenantId &&
+        other.tenantUserId == tenantUserId &&
+        other.tenancyHistoryId == tenancyHistoryId;
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(floorId, unitId, tenantId, tenantUserId, tenancyHistoryId);
+
+  @override
+  String toString() {
+    return 'MonthlyBillTarget('
+        'floorId: $floorId, '
+        'unitId: $unitId, '
+        'tenantId: $tenantId, '
+        'tenantUserId: $tenantUserId, '
+        'tenancyHistoryId: $tenancyHistoryId'
+        ')';
   }
 }

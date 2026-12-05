@@ -15,6 +15,11 @@ import 'billing_ui_helpers.dart';
 class TenantCurrentBillsCard extends ConsumerWidget {
   const TenantCurrentBillsCard({super.key});
 
+  double _clampedRemaining(MonthlyBill bill) {
+    final rem = bill.remainingAmount;
+    return rem > 0 ? rem : 0.0;
+  }
+
   Future<void> _exportCurrentInvoicePdf(
     BuildContext context,
     WidgetRef ref, {
@@ -50,6 +55,12 @@ class TenantCurrentBillsCard extends ConsumerWidget {
         0.0,
         (sum, bill) => sum + bill.paidAmount,
       );
+      final billsRemaining = bills.fold<double>(
+        0.0,
+        (sum, bill) => sum + _clampedRemaining(bill),
+      );
+      final totalRemaining = billsRemaining + unbilledRentAmount;
+
       final dueDate = bills.isNotEmpty
           ? bills.first.dueDate
           : DateTime(periodStart.year, periodStart.month, 10);
@@ -57,21 +68,21 @@ class TenantCurrentBillsCard extends ConsumerWidget {
       final invoiceNo =
           'INV-${periodStart.year}${periodStart.month.toString().padLeft(2, '0')}';
 
+      final String status;
+      if (totalRemaining <= 0.001 && items.isNotEmpty) {
+        status = 'paid';
+      } else if (bills.any((b) => b.isOverdue)) {
+        status = 'overdue';
+      } else if (paidAmount > 0.001) {
+        status = 'partiallyPaid';
+      } else {
+        status = 'unpaid';
+      }
+
       final invoiceData = MonthlyInvoicePdfData(
         invoiceNumber: invoiceNo,
         billingPeriodLabel: periodLabel,
-        status: bills.any((b) => b.isOverdue)
-            ? 'overdue'
-            : paidAmount > 0 &&
-                  bills.fold<double>(0, (s, b) => s + b.remainingAmount) +
-                          unbilledRentAmount >
-                      0
-            ? 'partiallyPaid'
-            : bills.fold<double>(0, (s, b) => s + b.remainingAmount) +
-                      unbilledRentAmount <=
-                  0
-            ? 'paid'
-            : 'unpaid',
+        status: status,
         dueDate: dueDate,
         tenantName: tenant?.name ?? 'Resident',
         tenantPhone: tenant?.phone,
@@ -142,7 +153,11 @@ class TenantCurrentBillsCard extends ConsumerWidget {
             actionLabel: 'Retry',
             onAction: () => ref.invalidate(currentTenantMonthlyBillsProvider),
           ),
-          data: (bills) {
+          data: (rawBills) {
+            final bills = rawBills
+                .where((b) => b.status != MonthlyBillStatus.cancelled)
+                .toList();
+
             final activeRentAmount = rentRateAsync?.value?.amount;
             final hasRentInBills = bills.any(
               (bill) => bill.type == MonthlyBillType.rent,
@@ -150,6 +165,7 @@ class TenantCurrentBillsCard extends ConsumerWidget {
             final unbilledRentAmount =
                 (!hasRentInBills &&
                     activeRentAmount != null &&
+                    activeRentAmount.isFinite &&
                     activeRentAmount > 0)
                 ? activeRentAmount
                 : 0.0;
@@ -161,7 +177,7 @@ class TenantCurrentBillsCard extends ConsumerWidget {
             final totalPayable = billedTotal + unbilledRentAmount;
             final remainingDue = bills.fold<double>(
               0,
-              (sum, bill) => sum + bill.remainingAmount,
+              (sum, bill) => sum + _clampedRemaining(bill),
             );
             final totalDue = remainingDue + unbilledRentAmount;
 
@@ -346,7 +362,7 @@ class TenantCurrentBillsCard extends ConsumerWidget {
                       subtitle:
                           '${bills[i].valueType == BillingValueType.fixed ? 'Fixed' : 'Variable'} • Due: ${formatBillingShortDate(bills[i].dueDate)}',
                       amount: bills[i].amount,
-                      remainingAmount: bills[i].remainingAmount,
+                      remainingAmount: _clampedRemaining(bills[i]),
                     ),
                     if (i != bills.length - 1) const Divider(height: 18),
                   ],

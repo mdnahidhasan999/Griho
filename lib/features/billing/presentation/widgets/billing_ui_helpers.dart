@@ -9,10 +9,14 @@ String formatBillingAmount(num? amount) {
   if (amount == null) {
     return '0';
   }
-  if (amount == amount.roundToDouble()) {
-    return amount.toStringAsFixed(0);
+  final doubleValue = amount.toDouble();
+  if (!doubleValue.isFinite) {
+    return '0';
   }
-  return amount.toStringAsFixed(2);
+  if (doubleValue == doubleValue.roundToDouble()) {
+    return doubleValue.toStringAsFixed(0);
+  }
+  return doubleValue.toStringAsFixed(2);
 }
 
 String formatBillingMonthYear(DateTime date) {
@@ -30,7 +34,8 @@ String formatBillingMonthYear(DateTime date) {
     'November',
     'December',
   ];
-  return '${months[date.month - 1]} ${date.year}';
+  final safeMonth = date.month.clamp(1, 12);
+  return '${months[safeMonth - 1]} ${date.year}';
 }
 
 String formatBillingShortDate(DateTime date) {
@@ -40,83 +45,55 @@ String formatBillingShortDate(DateTime date) {
   return '$day/$month/${local.year}';
 }
 
-String billingChargeTypeLabel(BillingChargeType type) {
-  switch (type) {
-    case BillingChargeType.water:
-      return 'Water Bill';
-    case BillingChargeType.gas:
-      return 'Gas Bill';
-    case BillingChargeType.garbage:
-      return 'Garbage Collection';
-    case BillingChargeType.serviceCharge:
-      return 'Service / Maintenance';
-    case BillingChargeType.electricity:
-      return 'Electricity Bill';
-    case BillingChargeType.other:
-      return 'Other Utility';
-  }
-}
+String billingChargeTypeLabel(BillingChargeType type) => switch (type) {
+  BillingChargeType.water => 'Water Bill',
+  BillingChargeType.gas => 'Gas Bill',
+  BillingChargeType.garbage => 'Garbage Collection',
+  BillingChargeType.serviceCharge => 'Service / Maintenance',
+  BillingChargeType.electricity => 'Electricity Bill',
+  BillingChargeType.other => 'Other Utility',
+};
 
-IconData billingChargeTypeIcon(BillingChargeType type) {
-  switch (type) {
-    case BillingChargeType.water:
-      return Iconsax.drop;
-    case BillingChargeType.gas:
-      return Iconsax.flash_1;
-    case BillingChargeType.garbage:
-      return Iconsax.trash;
-    case BillingChargeType.serviceCharge:
-      return Iconsax.broom;
-    case BillingChargeType.electricity:
-      return Iconsax.electricity;
-    case BillingChargeType.other:
-      return Iconsax.receipt_item;
-  }
-}
+IconData billingChargeTypeIcon(BillingChargeType type) => switch (type) {
+  BillingChargeType.water => Iconsax.drop,
+  BillingChargeType.gas => Iconsax.flash_1,
+  BillingChargeType.garbage => Iconsax.trash,
+  BillingChargeType.serviceCharge => Iconsax.broom,
+  BillingChargeType.electricity => Iconsax.electricity,
+  BillingChargeType.other => Iconsax.receipt_item,
+};
 
-String monthlyBillTypeLabel(MonthlyBillType type) {
-  switch (type) {
-    case MonthlyBillType.rent:
-      return 'House Rent';
-    case MonthlyBillType.water:
-      return 'Water Bill';
-    case MonthlyBillType.gas:
-      return 'Gas Bill';
-    case MonthlyBillType.garbage:
-      return 'Garbage Fee';
-    case MonthlyBillType.serviceCharge:
-      return 'Service Charge';
-    case MonthlyBillType.electricity:
-      return 'Electricity Bill';
-    case MonthlyBillType.other:
-      return 'Utility Bill';
-  }
-}
+String monthlyBillTypeLabel(MonthlyBillType type) => switch (type) {
+  MonthlyBillType.rent => 'House Rent',
+  MonthlyBillType.water => 'Water Bill',
+  MonthlyBillType.gas => 'Gas Bill',
+  MonthlyBillType.garbage => 'Garbage Fee',
+  MonthlyBillType.serviceCharge => 'Service Charge',
+  MonthlyBillType.electricity => 'Electricity Bill',
+  MonthlyBillType.other => 'Utility Bill',
+};
 
-IconData monthlyBillTypeIcon(MonthlyBillType type) {
-  switch (type) {
-    case MonthlyBillType.rent:
-      return Iconsax.home_2;
-    case MonthlyBillType.water:
-      return Iconsax.drop;
-    case MonthlyBillType.gas:
-      return Iconsax.flash_1;
-    case MonthlyBillType.garbage:
-      return Iconsax.trash;
-    case MonthlyBillType.serviceCharge:
-      return Iconsax.broom;
-    case MonthlyBillType.electricity:
-      return Iconsax.electricity;
-    case MonthlyBillType.other:
-      return Iconsax.receipt_item;
-  }
-}
+IconData monthlyBillTypeIcon(MonthlyBillType type) => switch (type) {
+  MonthlyBillType.rent => Iconsax.home_2,
+  MonthlyBillType.water => Iconsax.drop,
+  MonthlyBillType.gas => Iconsax.flash_1,
+  MonthlyBillType.garbage => Iconsax.trash,
+  MonthlyBillType.serviceCharge => Iconsax.broom,
+  MonthlyBillType.electricity => Iconsax.electricity,
+  MonthlyBillType.other => Iconsax.receipt_item,
+};
 
 String cleanBillingError(Object error) {
-  return error.toString().replaceFirst(
-    RegExp(r'^(Exception: |Invalid argument\(s\): |Bad state: )'),
-    '',
-  );
+  final cleaned = error
+      .toString()
+      .replaceFirst(
+        RegExp(
+          r'^(Exception:\s*|ArgumentError:\s*Invalid argument\(s\):\s*|Invalid argument\(s\):\s*|StateError:\s*Bad state:\s*|Bad state:\s*)',
+        ),
+        '',
+      )
+      .trim();
+  return cleaned.isEmpty ? 'Something went wrong. Please try again.' : cleaned;
 }
 
 class BillingStatusChip extends StatelessWidget {

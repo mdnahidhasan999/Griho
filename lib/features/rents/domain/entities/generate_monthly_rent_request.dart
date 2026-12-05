@@ -24,4 +24,30 @@ class GenerateMonthlyRentRequest {
     required this.tenancyStart,
     this.tenancyEnd,
   });
+
+  GenerateMonthlyRentRequest copyWith({
+    String? ownerId,
+    String? propertyId,
+    String? unitId,
+    String? tenantId,
+    String? tenantUserId,
+    DateTime? billingPeriodStart,
+    DateTime? billingPeriodEnd,
+    DateTime? dueDate,
+    DateTime? tenancyStart,
+    DateTime? tenancyEnd,
+  }) {
+    return GenerateMonthlyRentRequest(
+      ownerId: ownerId ?? this.ownerId,
+      propertyId: propertyId ?? this.propertyId,
+      unitId: unitId ?? this.unitId,
+      tenantId: tenantId ?? this.tenantId,
+      tenantUserId: tenantUserId ?? this.tenantUserId,
+      billingPeriodStart: billingPeriodStart ?? this.billingPeriodStart,
+      billingPeriodEnd: billingPeriodEnd ?? this.billingPeriodEnd,
+      dueDate: dueDate ?? this.dueDate,
+      tenancyStart: tenancyStart ?? this.tenancyStart,
+      tenancyEnd: tenancyEnd ?? this.tenancyEnd,
+    );
+  }
 }

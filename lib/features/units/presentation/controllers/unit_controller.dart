@@ -23,7 +23,7 @@ class UnitControllerState {
 
   const UnitControllerState({
     this.isLoading = false,
-    this.units = const [],
+    this.units = const <Unit>[],
     this.selectedUnit,
     this.errorMessage,
   });
@@ -36,13 +36,15 @@ class UnitControllerState {
     bool clearSelectedUnit = false,
     bool clearError = false,
   }) {
+    final nextUnits = units ?? this.units;
+
     return UnitControllerState(
       isLoading: isLoading ?? this.isLoading,
-      units: units ?? this.units,
+      units: List<Unit>.unmodifiable(nextUnits),
       selectedUnit: clearSelectedUnit
           ? null
-          : selectedUnit ?? this.selectedUnit,
-      errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
+          : (selectedUnit ?? this.selectedUnit),
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }
 }
@@ -69,6 +71,13 @@ class UnitController extends Notifier<UnitControllerState> {
     return const UnitControllerState();
   }
 
+  String _formatError(Object error) {
+    if (error is ArgumentError && error.message != null) {
+      return error.message.toString();
+    }
+    return error.toString();
+  }
+
   Future<void> loadUnits({required String propertyId}) async {
     state = state.copyWith(isLoading: true, clearError: true);
 
@@ -76,7 +85,10 @@ class UnitController extends Notifier<UnitControllerState> {
       final units = await _getUnitsByPropertyId(propertyId);
       state = state.copyWith(isLoading: false, units: units);
     } catch (error) {
-      state = state.copyWith(isLoading: false, errorMessage: error.toString());
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: _formatError(error),
+      );
     }
   }
 
@@ -93,7 +105,10 @@ class UnitController extends Notifier<UnitControllerState> {
 
       state = state.copyWith(isLoading: false, selectedUnit: unit);
     } catch (error) {
-      state = state.copyWith(isLoading: false, errorMessage: error.toString());
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: _formatError(error),
+      );
     }
   }
 
@@ -111,7 +126,10 @@ class UnitController extends Notifier<UnitControllerState> {
 
       return createdUnit;
     } catch (error) {
-      state = state.copyWith(isLoading: false, errorMessage: error.toString());
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: _formatError(error),
+      );
       return null;
     }
   }
@@ -137,30 +155,37 @@ class UnitController extends Notifier<UnitControllerState> {
 
       return updatedUnit;
     } catch (error) {
-      state = state.copyWith(isLoading: false, errorMessage: error.toString());
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: _formatError(error),
+      );
       return null;
     }
   }
 
   Future<bool> deleteUnit({required String unitId}) async {
+    final normalizedUnitId = unitId.trim();
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
-      await _deleteUnit(unitId);
+      await _deleteUnit(normalizedUnitId);
 
       final remainingUnits = state.units
-          .where((unit) => unit.id != unitId)
+          .where((unit) => unit.id != normalizedUnitId)
           .toList();
 
       state = state.copyWith(
         isLoading: false,
         units: remainingUnits,
-        clearSelectedUnit: state.selectedUnit?.id == unitId,
+        clearSelectedUnit: state.selectedUnit?.id == normalizedUnitId,
       );
 
       return true;
     } catch (error) {
-      state = state.copyWith(isLoading: false, errorMessage: error.toString());
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: _formatError(error),
+      );
       return false;
     }
   }
@@ -169,17 +194,22 @@ class UnitController extends Notifier<UnitControllerState> {
     required String unitId,
     required String tenantUserId,
   }) async {
+    final normalizedUnitId = unitId.trim();
+    final normalizedTenantUserId = tenantUserId.trim();
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
-      await _assignTenantUser(unitId: unitId, tenantUserId: tenantUserId);
+      await _assignTenantUser(
+        unitId: normalizedUnitId,
+        tenantUserId: normalizedTenantUserId,
+      );
 
       // Update local state directly instead of doing an extra Firestore read.
       final now = DateTime.now();
       final updatedUnits = state.units.map((u) {
-        if (u.id == unitId) {
+        if (u.id == normalizedUnitId) {
           return u.copyWith(
-            tenantUserId: tenantUserId,
+            tenantUserId: normalizedTenantUserId,
             status: UnitStatus.occupied,
             updatedAt: now,
           );
@@ -188,9 +218,10 @@ class UnitController extends Notifier<UnitControllerState> {
       }).toList();
 
       final current = state.selectedUnit;
-      final updatedSelected = (current != null && current.id == unitId)
+      final updatedSelected =
+          (current != null && current.id == normalizedUnitId)
           ? current.copyWith(
-              tenantUserId: tenantUserId,
+              tenantUserId: normalizedTenantUserId,
               status: UnitStatus.occupied,
               updatedAt: now,
             )
@@ -204,21 +235,25 @@ class UnitController extends Notifier<UnitControllerState> {
 
       return true;
     } catch (error) {
-      state = state.copyWith(isLoading: false, errorMessage: error.toString());
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: _formatError(error),
+      );
       return false;
     }
   }
 
   Future<bool> removeTenantUser({required String unitId}) async {
+    final normalizedUnitId = unitId.trim();
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
-      await _removeTenantUser(unitId: unitId);
+      await _removeTenantUser(unitId: normalizedUnitId);
 
       // Update local state directly instead of doing an extra Firestore read.
       final now = DateTime.now();
       final updatedUnits = state.units.map((u) {
-        if (u.id == unitId) {
+        if (u.id == normalizedUnitId) {
           return u.copyWith(
             tenantUserId: null,
             status: UnitStatus.available,
@@ -229,7 +264,8 @@ class UnitController extends Notifier<UnitControllerState> {
       }).toList();
 
       final current = state.selectedUnit;
-      final updatedSelected = (current != null && current.id == unitId)
+      final updatedSelected =
+          (current != null && current.id == normalizedUnitId)
           ? current.copyWith(
               tenantUserId: null,
               status: UnitStatus.available,
@@ -245,7 +281,10 @@ class UnitController extends Notifier<UnitControllerState> {
 
       return true;
     } catch (error) {
-      state = state.copyWith(isLoading: false, errorMessage: error.toString());
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: _formatError(error),
+      );
       return false;
     }
   }

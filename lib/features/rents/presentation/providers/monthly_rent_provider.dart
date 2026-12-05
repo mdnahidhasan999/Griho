@@ -75,10 +75,16 @@ final monthlyRentByUnitAndPeriodProvider =
       List<MonthlyRent>,
       ({String unitId, String ownerId, DateTime billingPeriodStart})
     >((ref, args) async {
+      final normalizedPeriodStart = DateTime(
+        args.billingPeriodStart.year,
+        args.billingPeriodStart.month,
+        args.billingPeriodStart.day,
+      );
+
       return ref.read(getMonthlyRentByUnitAndPeriodProvider)(
         unitId: args.unitId,
         ownerId: args.ownerId,
-        billingPeriodStart: args.billingPeriodStart,
+        billingPeriodStart: normalizedPeriodStart,
       );
     });
 

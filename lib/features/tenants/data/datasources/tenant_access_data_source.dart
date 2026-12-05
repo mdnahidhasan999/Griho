@@ -8,19 +8,11 @@ class TenantAccessDataSource {
   TenantAccessDataSource({FirebaseFirestore? firestore})
     : _firestore = firestore ?? FirebaseFirestore.instance;
 
-  // ============================================================
-  // COLLECTION
-  // ============================================================
-
   static const String _collectionName = 'tenantAccess';
 
   CollectionReference<Map<String, dynamic>> get _tenantAccess {
     return _firestore.collection(_collectionName);
   }
-
-  // ============================================================
-  // GET BY USER ID
-  // ============================================================
 
   Future<TenantAccessModel?> getTenantAccessByUserId(String userId) async {
     final normalizedUserId = userId.trim();
@@ -38,10 +30,6 @@ class TenantAccessDataSource {
     return TenantAccessModel.fromFirestore(document);
   }
 
-  // ============================================================
-  // CREATE OR UPDATE
-  // ============================================================
-
   Future<void> createOrUpdateTenantAccess(TenantAccessModel access) async {
     final normalizedUserId = access.userId.trim();
 
@@ -57,10 +45,6 @@ class TenantAccessDataSource {
         .doc(normalizedUserId)
         .set(access.toFirestore(), SetOptions(merge: false));
   }
-
-  // ============================================================
-  // DELETE
-  // ============================================================
 
   Future<void> deleteTenantAccess(String userId) async {
     final normalizedUserId = userId.trim();

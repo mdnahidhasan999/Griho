@@ -77,6 +77,9 @@ class RentRate {
     String? nextRentRateId,
     DateTime? createdAt,
     DateTime? updatedAt,
+    bool clearEffectiveTo = false,
+    bool clearPreviousRentRateId = false,
+    bool clearNextRentRateId = false,
   }) {
     return RentRate(
       id: id ?? this.id,
@@ -85,12 +88,52 @@ class RentRate {
       unitId: unitId ?? this.unitId,
       amount: amount ?? this.amount,
       effectiveFrom: effectiveFrom ?? this.effectiveFrom,
-      effectiveTo: effectiveTo ?? this.effectiveTo,
+      effectiveTo: clearEffectiveTo ? null : (effectiveTo ?? this.effectiveTo),
       source: source ?? this.source,
-      previousRentRateId: previousRentRateId ?? this.previousRentRateId,
-      nextRentRateId: nextRentRateId ?? this.nextRentRateId,
+      previousRentRateId: clearPreviousRentRateId
+          ? null
+          : (previousRentRateId ?? this.previousRentRateId),
+      nextRentRateId: clearNextRentRateId
+          ? null
+          : (nextRentRateId ?? this.nextRentRateId),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    return other is RentRate &&
+        other.id == id &&
+        other.ownerId == ownerId &&
+        other.propertyId == propertyId &&
+        other.unitId == unitId &&
+        other.amount == amount &&
+        other.effectiveFrom == effectiveFrom &&
+        other.effectiveTo == effectiveTo &&
+        other.source == source &&
+        other.previousRentRateId == previousRentRateId &&
+        other.nextRentRateId == nextRentRateId &&
+        other.createdAt == createdAt &&
+        other.updatedAt == updatedAt;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    ownerId,
+    propertyId,
+    unitId,
+    amount,
+    effectiveFrom,
+    effectiveTo,
+    source,
+    previousRentRateId,
+    nextRentRateId,
+    createdAt,
+    updatedAt,
+  );
 }

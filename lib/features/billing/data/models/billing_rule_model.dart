@@ -1,6 +1,9 @@
+// noinspection SpellCheckingInspection
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../domain/entities/billing_rule.dart';
+
+typedef BillingRuleMap = Map<String, dynamic>;
 
 class BillingRuleModel extends BillingRule {
   const BillingRuleModel({
@@ -20,23 +23,68 @@ class BillingRuleModel extends BillingRule {
     required super.updatedAt,
   });
 
-  factory BillingRuleModel.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) {
+  factory BillingRuleModel.fromEntity(BillingRule rule) {
+    if (rule is BillingRuleModel) {
+      return rule;
+    }
+
+    return BillingRuleModel(
+      id: rule.id,
+      ownerId: rule.ownerId,
+      propertyId: rule.propertyId,
+      scopeType: rule.scopeType,
+      scopeId: rule.scopeId,
+      chargeType: rule.chargeType,
+      valueType: rule.valueType,
+      amount: rule.amount,
+      title: rule.title,
+      effectiveFrom: rule.effectiveFrom,
+      effectiveTo: rule.effectiveTo,
+      isActive: rule.isActive,
+      createdAt: rule.createdAt,
+      updatedAt: rule.updatedAt,
+    );
+  }
+
+  factory BillingRuleModel.fromFirestore(DocumentSnapshot<BillingRuleMap> doc) {
     final data = doc.data();
 
     if (data == null) {
       throw StateError('Billing rule document ${doc.id} has no data.');
     }
 
+    return BillingRuleModel.fromMap(data, id: doc.id);
+  }
+
+  factory BillingRuleModel.fromMap(BillingRuleMap data, {required String id}) {
+    final normalizedId = id.trim();
+    if (normalizedId.isEmpty) {
+      throw StateError('Billing rule document ID cannot be empty.');
+    }
+
     return BillingRuleModel(
-      id: doc.id,
+      id: normalizedId,
       ownerId: _readRequiredString(data, 'ownerId'),
       propertyId: _readRequiredString(data, 'propertyId'),
-      scopeType: _readScopeType(data),
+      scopeType: _readEnum(
+        data,
+        'scopeType',
+        BillingScopeType.values,
+        'billing scope type',
+      ),
       scopeId: _readRequiredString(data, 'scopeId'),
-      chargeType: _readChargeType(data),
-      valueType: _readValueType(data),
+      chargeType: _readEnum(
+        data,
+        'chargeType',
+        BillingChargeType.values,
+        'billing charge type',
+      ),
+      valueType: _readEnum(
+        data,
+        'valueType',
+        BillingValueType.values,
+        'billing value type',
+      ),
       amount: _readRequiredDouble(data, 'amount'),
       title: _readOptionalString(data, 'title'),
       effectiveFrom: _readRequiredDateTime(data, 'effectiveFrom'),
@@ -47,16 +95,20 @@ class BillingRuleModel extends BillingRule {
     );
   }
 
-  Map<String, dynamic> toFirestore() {
+  BillingRuleMap toFirestore() {
+    final normalizedTitle = title?.trim();
+
     return {
-      'ownerId': ownerId,
-      'propertyId': propertyId,
+      'ownerId': ownerId.trim(),
+      'propertyId': propertyId.trim(),
       'scopeType': scopeType.name,
-      'scopeId': scopeId,
+      'scopeId': scopeId.trim(),
       'chargeType': chargeType.name,
       'valueType': valueType.name,
       'amount': amount,
-      'title': title,
+      'title': normalizedTitle == null || normalizedTitle.isEmpty
+          ? null
+          : normalizedTitle,
       'effectiveFrom': Timestamp.fromDate(effectiveFrom),
       'effectiveTo': effectiveTo == null
           ? null
@@ -67,7 +119,7 @@ class BillingRuleModel extends BillingRule {
     };
   }
 
-  static String _readRequiredString(Map<String, dynamic> data, String field) {
+  static String _readRequiredString(BillingRuleMap data, String field) {
     final value = data[field];
 
     if (value is! String || value.trim().isEmpty) {
@@ -77,7 +129,7 @@ class BillingRuleModel extends BillingRule {
     return value.trim();
   }
 
-  static String? _readOptionalString(Map<String, dynamic> data, String field) {
+  static String? _readOptionalString(BillingRuleMap data, String field) {
     final value = data[field];
 
     if (value == null) {
@@ -89,11 +141,10 @@ class BillingRuleModel extends BillingRule {
     }
 
     final normalized = value.trim();
-
     return normalized.isEmpty ? null : normalized;
   }
 
-  static double _readRequiredDouble(Map<String, dynamic> data, String field) {
+  static double _readRequiredDouble(BillingRuleMap data, String field) {
     final value = data[field];
 
     if (value is! num) {
@@ -102,7 +153,7 @@ class BillingRuleModel extends BillingRule {
 
     final result = value.toDouble();
 
-    if (result.isNaN || result.isInfinite) {
+    if (!result.isFinite) {
       throw StateError('Billing rule field "$field" is invalid.');
     }
 
@@ -113,7 +164,7 @@ class BillingRuleModel extends BillingRule {
     return result;
   }
 
-  static bool _readRequiredBool(Map<String, dynamic> data, String field) {
+  static bool _readRequiredBool(BillingRuleMap data, String field) {
     final value = data[field];
 
     if (value is! bool) {
@@ -123,80 +174,68 @@ class BillingRuleModel extends BillingRule {
     return value;
   }
 
-  static DateTime _readRequiredDateTime(
-    Map<String, dynamic> data,
-    String field,
-  ) {
-    final value = data[field];
-
+  static DateTime? _parseDateTime(Object? value) {
     if (value is Timestamp) {
       return value.toDate();
     }
-
-    throw StateError('Billing rule field "$field" is missing or invalid.');
+    if (value is DateTime) {
+      return value;
+    }
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isNotEmpty) {
+        return DateTime.tryParse(trimmed);
+      }
+    }
+    return null;
   }
 
-  static DateTime? _readOptionalDateTime(
-    Map<String, dynamic> data,
-    String field,
-  ) {
+  static DateTime _readRequiredDateTime(BillingRuleMap data, String field) {
+    final parsed = _parseDateTime(data[field]);
+
+    if (parsed == null) {
+      throw StateError('Billing rule field "$field" is missing or invalid.');
+    }
+
+    return parsed;
+  }
+
+  static DateTime? _readOptionalDateTime(BillingRuleMap data, String field) {
     final value = data[field];
 
     if (value == null) {
       return null;
     }
 
-    if (value is Timestamp) {
-      return value.toDate();
+    final parsed = _parseDateTime(value);
+
+    if (parsed == null) {
+      throw StateError('Billing rule field "$field" is invalid.');
     }
 
-    throw StateError('Billing rule field "$field" is invalid.');
+    return parsed;
   }
 
-  static BillingScopeType _readScopeType(Map<String, dynamic> data) {
-    final value = data['scopeType'];
+  static T _readEnum<T extends Enum>(
+    BillingRuleMap data,
+    String field,
+    List<T> values,
+    String label,
+  ) {
+    final value = data[field];
 
-    if (value is! String) {
-      throw StateError('Billing rule field "scopeType" is missing or invalid.');
+    if (value is! String || value.trim().isEmpty) {
+      throw StateError('Billing rule field "$field" is missing or invalid.');
     }
 
-    return BillingScopeType.values.firstWhere(
-      (scope) => scope.name == value,
-      orElse: () {
-        throw StateError('Unknown billing scope type: $value');
-      },
-    );
-  }
+    final normalized = value.trim();
 
-  static BillingChargeType _readChargeType(Map<String, dynamic> data) {
-    final value = data['chargeType'];
-
-    if (value is! String) {
-      throw StateError(
-        'Billing rule field "chargeType" is missing or invalid.',
-      );
+    for (final item in values) {
+      if (item.name == normalized) {
+        return item;
+      }
     }
 
-    return BillingChargeType.values.firstWhere(
-      (type) => type.name == value,
-      orElse: () {
-        throw StateError('Unknown billing charge type: $value');
-      },
-    );
-  }
-
-  static BillingValueType _readValueType(Map<String, dynamic> data) {
-    final value = data['valueType'];
-
-    if (value is! String) {
-      throw StateError('Billing rule field "valueType" is missing or invalid.');
-    }
-
-    return BillingValueType.values.firstWhere(
-      (type) => type.name == value,
-      orElse: () {
-        throw StateError('Unknown billing value type: $value');
-      },
-    );
+    throw StateError('Unknown $label: $normalized');
   }
 }

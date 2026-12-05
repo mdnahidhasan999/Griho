@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../entities/billing_rule.dart';
 import '../entities/resolved_billing_rule.dart';
 
@@ -14,6 +15,13 @@ class BillingRuleResolver {
 
     /// The billing period date for which the billing rule must be resolved.
     required DateTime effectiveAt,
+
+    /// Whether closed historical fixed rules (`isActive == false` with a
+    /// bounded `effectiveTo`) remain eligible for months prior to `effectiveTo`.
+    ///
+    /// Matches [BillingRuleDataSource.getBillingRulesForPeriod] so scheduling
+    /// a future fixed rule never breaks billing for the current or prior months.
+    bool includeSupersededFixed = true,
   }) {
     final normalizedPropertyId = propertyId.trim();
 
@@ -34,9 +42,13 @@ class BillingRuleResolver {
         return false;
       }
 
-      // Ensures inactive rules and expired Variable rules are excluded,
-      // allowing Fixed rules to take effect again in subsequent months.
-      if (!rule.isEffectiveForMonth(effectiveAt)) {
+      // Excludes manually deactivated rules and expired Variable rules,
+      // allowing Fixed rules (including superseded historical ranges) to apply
+      // cleanly for their valid billing months.
+      if (!rule.isEffectiveForMonth(
+        effectiveAt,
+        includeSupersededFixed: includeSupersededFixed,
+      )) {
         return false;
       }
 
@@ -63,8 +75,9 @@ class BillingRuleResolver {
   /// Deterministic priority comparator shared across rule resolution:
   /// 1. Variable rules override Fixed rules for the target month.
   /// 2. More specific scopes (tenant > unit > floor > property) win.
-  /// 3. Newer [effectiveFrom] wins.
+  /// 3. Newer [effectiveFrom] month wins.
   /// 4. More recently updated rule wins.
+  /// 5. Lexicographically smaller rule ID breaks any remaining tie.
   static int compareRulesByPriority(BillingRule a, BillingRule b) {
     final valueTypeComparison = _valueTypePriority(
       b.valueType,
@@ -82,7 +95,9 @@ class BillingRuleResolver {
       return priorityComparison;
     }
 
-    final effectiveFromComparison = b.effectiveFrom.compareTo(a.effectiveFrom);
+    final effectiveFromComparison = _normalizeMonthStart(
+      b.effectiveFrom,
+    ).compareTo(_normalizeMonthStart(a.effectiveFrom));
 
     if (effectiveFromComparison != 0) {
       return effectiveFromComparison;
@@ -108,62 +123,44 @@ class BillingRuleResolver {
     required String? unitId,
     required String? tenantId,
   }) {
-    switch (rule.scopeType) {
-      case BillingScopeType.property:
-        return rule.scopeId.trim().isEmpty || rule.scopeId.trim() == propertyId;
+    final normalizedScopeId = rule.scopeId.trim();
 
-      case BillingScopeType.floor:
-        return _matchesId(rule.scopeId, floorId);
-
-      case BillingScopeType.unit:
-        return _matchesId(rule.scopeId, unitId);
-
-      case BillingScopeType.tenant:
-        return _matchesId(rule.scopeId, tenantId);
-    }
+    return switch (rule.scopeType) {
+      BillingScopeType.property =>
+        normalizedScopeId.isEmpty || normalizedScopeId == propertyId,
+      BillingScopeType.floor => _matchesId(normalizedScopeId, floorId),
+      BillingScopeType.unit => _matchesId(normalizedScopeId, unitId),
+      BillingScopeType.tenant => _matchesId(normalizedScopeId, tenantId),
+    };
   }
 
-  bool _matchesId(String ruleId, String? targetId) {
-    if (targetId == null) {
+  bool _matchesId(String normalizedRuleScopeId, String? normalizedTargetId) {
+    if (normalizedTargetId == null || normalizedRuleScopeId.isEmpty) {
       return false;
     }
 
-    return ruleId.trim() == targetId.trim();
+    return normalizedRuleScopeId == normalizedTargetId;
   }
 
   // ==========================================================================
-  // PRIORITY
+  // PRIORITY & NORMALIZATION
   // ==========================================================================
 
-  static int _scopePriority(BillingScopeType scopeType) {
-    switch (scopeType) {
-      case BillingScopeType.property:
-        return 1;
+  static int _scopePriority(BillingScopeType scopeType) => switch (scopeType) {
+    BillingScopeType.property => 1,
+    BillingScopeType.floor => 2,
+    BillingScopeType.unit => 3,
+    BillingScopeType.tenant => 4,
+  };
 
-      case BillingScopeType.floor:
-        return 2;
+  static int _valueTypePriority(BillingValueType valueType) =>
+      switch (valueType) {
+        BillingValueType.fixed => 1,
+        BillingValueType.variable => 2,
+      };
 
-      case BillingScopeType.unit:
-        return 3;
-
-      case BillingScopeType.tenant:
-        return 4;
-    }
-  }
-
-  static int _valueTypePriority(BillingValueType valueType) {
-    switch (valueType) {
-      case BillingValueType.fixed:
-        return 1;
-
-      case BillingValueType.variable:
-        return 2;
-    }
-  }
-
-  // ==========================================================================
-  // ID NORMALIZATION
-  // ==========================================================================
+  static DateTime _normalizeMonthStart(DateTime date) =>
+      DateTime(date.year, date.month, 1);
 
   String? _normalizeId(String? value) {
     if (value == null) {
@@ -171,7 +168,6 @@ class BillingRuleResolver {
     }
 
     final normalized = value.trim();
-
     return normalized.isEmpty ? null : normalized;
   }
 }

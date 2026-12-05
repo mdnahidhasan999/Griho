@@ -165,7 +165,7 @@ class RentRateDataSource {
     final normalizedOwnerId = ownerId.trim();
 
     if (normalizedUnitId.isEmpty || normalizedOwnerId.isEmpty) {
-      return [];
+      return const [];
     }
 
     final snapshot = await _rentRates
@@ -190,7 +190,7 @@ class RentRateDataSource {
     final normalizedOwnerId = ownerId.trim();
 
     if (normalizedPropertyId.isEmpty || normalizedOwnerId.isEmpty) {
-      return [];
+      return const [];
     }
 
     final now = DateTime.now();
@@ -222,7 +222,7 @@ class RentRateDataSource {
     final normalizedOwnerId = ownerId.trim();
 
     if (normalizedPropertyId.isEmpty || normalizedOwnerId.isEmpty) {
-      return [];
+      return const [];
     }
 
     final results = await Future.wait<dynamic>([
@@ -241,7 +241,7 @@ class RentRateDataSource {
 
     final floorUnitIds = floorUnitsSnap.docs.map((doc) => doc.id).toSet();
     if (floorUnitIds.isEmpty) {
-      return [];
+      return const [];
     }
 
     return propertyRates
@@ -329,6 +329,11 @@ class RentRateDataSource {
         throw StateError('Effective date is no longer valid.');
       }
 
+      if (freshOld.effectiveTo != null &&
+          !freshOld.effectiveTo!.isAfter(effectiveFrom)) {
+        throw StateError('Current rent rate ends before or at effective date.');
+      }
+
       transaction.update(oldRateReference, {
         'effectiveTo': Timestamp.fromDate(effectiveFrom),
         'nextRentRateId': newDocument.id,
@@ -383,7 +388,7 @@ class RentRateDataSource {
     required RentRateSource source,
   }) async {
     if (currentRates.isEmpty) {
-      return [];
+      return const [];
     }
 
     if (amount <= 0) {
@@ -395,14 +400,15 @@ class RentRateDataSource {
     final now = DateTime.now();
 
     for (final rate in currentRates) {
-      if (!unitIds.add(rate.unitId)) {
-        throw StateError(
-          'Duplicate current rent rate found for unit ${rate.unitId}.',
-        );
+      final unitId = rate.unitId.trim();
+      if (unitIds.contains(unitId)) {
+        throw StateError('Duplicate current rent rate found for unit $unitId.');
       }
+      unitIds.add(unitId);
+
       if (!rate.isApplicableAt(now)) {
         throw StateError(
-          'Supplied rent rate for unit ${rate.unitId} is not currently applicable.',
+          'Supplied rent rate for unit $unitId is not currently applicable.',
         );
       }
       if (!effectiveFrom.isAfter(rate.effectiveFrom)) {
@@ -410,12 +416,18 @@ class RentRateDataSource {
           'New effective date must be after every current rent rate start date.',
         );
       }
+      if (rate.effectiveTo != null &&
+          !rate.effectiveTo!.isAfter(effectiveFrom)) {
+        throw StateError(
+          'Current rent rate for unit $unitId ends before or at effective date.',
+        );
+      }
     }
 
     final sample = currentRates.first;
     final futureSnapshot = await _rentRates
-        .where('ownerId', isEqualTo: sample.ownerId)
-        .where('propertyId', isEqualTo: sample.propertyId)
+        .where('ownerId', isEqualTo: sample.ownerId.trim())
+        .where('propertyId', isEqualTo: sample.propertyId.trim())
         .where(
           'effectiveFrom',
           isGreaterThanOrEqualTo: Timestamp.fromDate(effectiveFrom),
@@ -423,7 +435,7 @@ class RentRateDataSource {
         .get();
 
     for (final doc in futureSnapshot.docs) {
-      final futureUnitId = (doc.data()['unitId'] ?? '').toString();
+      final futureUnitId = (doc.data()['unitId'] ?? '').toString().trim();
       if (unitIds.contains(futureUnitId)) {
         throw StateError(
           'A future rent rate is already scheduled for unit $futureUnitId.',
@@ -439,9 +451,9 @@ class RentRateDataSource {
       newRates.add(
         RentRateModel(
           id: document.id,
-          ownerId: currentRate.ownerId,
-          propertyId: currentRate.propertyId,
-          unitId: currentRate.unitId,
+          ownerId: currentRate.ownerId.trim(),
+          propertyId: currentRate.propertyId.trim(),
+          unitId: currentRate.unitId.trim(),
           amount: newAmount,
           effectiveFrom: effectiveFrom,
           effectiveTo: null,

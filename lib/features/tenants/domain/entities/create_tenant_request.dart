@@ -15,16 +15,12 @@ class CreateTenantRequest {
 
   const CreateTenantRequest({
     this.userId,
-
     required this.propertyId,
     required this.unitId,
-
     required this.name,
     required this.phone,
-
     this.email,
     this.nidNumber,
-
     this.status = TenantStatus.active,
   });
 
@@ -34,31 +30,28 @@ class CreateTenantRequest {
 
   CreateTenantRequest copyWith({
     Object? userId = _keep,
-
     String? propertyId,
     String? unitId,
-
     String? name,
     String? phone,
-
     Object? email = _keep,
     Object? nidNumber = _keep,
-
     TenantStatus? status,
   }) {
     return CreateTenantRequest(
-      userId: userId == _keep ? this.userId : userId as String?,
-
+      userId: identical(userId, _keep)
+          ? this.userId
+          : (userId is String ? userId : null),
       propertyId: propertyId ?? this.propertyId,
       unitId: unitId ?? this.unitId,
-
       name: name ?? this.name,
       phone: phone ?? this.phone,
-
-      email: email == _keep ? this.email : email as String?,
-
-      nidNumber: nidNumber == _keep ? this.nidNumber : nidNumber as String?,
-
+      email: identical(email, _keep)
+          ? this.email
+          : (email is String ? email : null),
+      nidNumber: identical(nidNumber, _keep)
+          ? this.nidNumber
+          : (nidNumber is String ? nidNumber : null),
       status: status ?? this.status,
     );
   }

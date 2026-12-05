@@ -54,6 +54,7 @@ class _TenantPaymentScreenState extends ConsumerState<TenantPaymentScreen> {
     for (final controller in _amountControllers.values) {
       controller.dispose();
     }
+    _amountControllers.clear();
     _referenceController.dispose();
     _noteController.dispose();
     super.dispose();
@@ -82,6 +83,27 @@ class _TenantPaymentScreenState extends ConsumerState<TenantPaymentScreen> {
       bill.id,
       () => TextEditingController(text: _remaining(bill).toStringAsFixed(2)),
     );
+  }
+
+  void _syncAmountControllers(List<MonthlyBill> payableBills) {
+    final activeIds = <String>{};
+    for (final bill in payableBills) {
+      activeIds.add(bill.id);
+      final controller = _amountControllerFor(bill);
+      if (!_selectedBillIds.contains(bill.id)) {
+        final expected = _remaining(bill).toStringAsFixed(2);
+        if (controller.text != expected) {
+          controller.text = expected;
+        }
+      }
+    }
+
+    final staleIds = _amountControllers.keys
+        .where((id) => !activeIds.contains(id))
+        .toList();
+    for (final id in staleIds) {
+      _amountControllers.remove(id)?.dispose();
+    }
   }
 
   double _enteredAmount(MonthlyBill bill) {
@@ -117,6 +139,10 @@ class _TenantPaymentScreenState extends ConsumerState<TenantPaymentScreen> {
   }
 
   Future<void> _submit(List<MonthlyBill> payableBills, String tenantUid) async {
+    if (_submitting) {
+      return;
+    }
+
     FocusScope.of(context).unfocus();
 
     final selectedBills = payableBills
@@ -173,9 +199,12 @@ class _TenantPaymentScreenState extends ConsumerState<TenantPaymentScreen> {
       if (_proofImageFile != null && !kIsWeb) {
         final sampleBill = selectedBills.first;
         final tempBatchKey = DateTime.now().millisecondsSinceEpoch.toString();
+        final safeUserSegment = tenantUid.trim().isEmpty
+            ? 'resident'
+            : tenantUid.trim();
         uploadedProofUrl = await FirebaseStorageService().uploadPaymentProof(
           propertyId: sampleBill.propertyId,
-          paymentId: '${tenantUid}_$tempBatchKey',
+          paymentId: '${safeUserSegment}_$tempBatchKey',
           imageFile: _proofImageFile!,
         );
       }
@@ -826,10 +855,14 @@ class _TenantPaymentScreenState extends ConsumerState<TenantPaymentScreen> {
 
     final allBillsMap = <String, MonthlyBill>{};
     for (final bill in historyBillsAsync.value ?? const <MonthlyBill>[]) {
-      allBillsMap[bill.id] = bill;
+      if (bill.status != MonthlyBillStatus.cancelled) {
+        allBillsMap[bill.id] = bill;
+      }
     }
     for (final bill in currentBillsAsync.value ?? const <MonthlyBill>[]) {
-      allBillsMap[bill.id] = bill;
+      if (bill.status != MonthlyBillStatus.cancelled) {
+        allBillsMap[bill.id] = bill;
+      }
     }
 
     final allBills = allBillsMap.values.toList();
@@ -838,10 +871,7 @@ class _TenantPaymentScreenState extends ConsumerState<TenantPaymentScreen> {
     _selectedBillIds.removeWhere(
       (id) => !payableBills.any((bill) => bill.id == id),
     );
-
-    for (final bill in payableBills) {
-      _amountControllerFor(bill);
-    }
+    _syncAmountControllers(payableBills);
 
     final monthlyGroupsMap = <String, _BillList>{};
     for (final bill in payableBills) {
@@ -862,10 +892,22 @@ class _TenantPaymentScreenState extends ConsumerState<TenantPaymentScreen> {
               return a.type.name.compareTo(b.type.name);
             });
 
+          final monthStart = DateTime(
+            billsInMonth.first.billingPeriodStart.year,
+            billsInMonth.first.billingPeriodStart.month,
+            1,
+          );
+          var latestDueDate = billsInMonth.first.dueDate;
+          for (final bill in billsInMonth.skip(1)) {
+            if (bill.dueDate.isAfter(latestDueDate)) {
+              latestDueDate = bill.dueDate;
+            }
+          }
+
           return _MonthlyPayableGroup(
             periodKey: entry.key,
-            billingPeriodStart: billsInMonth.first.billingPeriodStart,
-            dueDate: billsInMonth.first.dueDate,
+            billingPeriodStart: monthStart,
+            dueDate: latestDueDate,
             bills: billsInMonth,
           );
         }).toList()..sort(

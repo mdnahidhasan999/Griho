@@ -10,6 +10,6 @@ import 'tenant_invitation_provider.dart';
 final linkAndAcceptTenantInvitationProvider =
     Provider<LinkAndAcceptTenantInvitation>((ref) {
       return LinkAndAcceptTenantInvitation(
-        invitationRepository: ref.read(tenantInvitationRepositoryProvider),
+        invitationRepository: ref.watch(tenantInvitationRepositoryProvider),
       );
     });

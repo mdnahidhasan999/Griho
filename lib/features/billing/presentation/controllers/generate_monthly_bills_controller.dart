@@ -1,6 +1,7 @@
 // noinspection SpellCheckingInspection
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/entities/billing_rule.dart';
 import '../../domain/entities/monthly_bill.dart';
 import '../../domain/usecases/generate_monthly_bills.dart';
 import '../providers/monthly_bill_generation_provider.dart';
@@ -24,8 +25,17 @@ class GenerateMonthlyBillsController
     required DateTime billingPeriodStart,
     required DateTime billingPeriodEnd,
     required DateTime dueDate,
+    BillingValueType? onlyValueType,
   }) async {
     state = const AsyncValue.loading();
+
+    final normalizedOwnerId = ownerId.trim();
+    final normalizedPropertyId = propertyId.trim();
+    final normalizedPeriodStart = DateTime(
+      billingPeriodStart.year,
+      billingPeriodStart.month,
+      1,
+    );
 
     try {
       final generateMonthlyBills = ref.read(generateMonthlyBillsProvider);
@@ -37,34 +47,44 @@ class GenerateMonthlyBillsController
         billingPeriodStart: billingPeriodStart,
         billingPeriodEnd: billingPeriodEnd,
         dueDate: dueDate,
+        onlyValueType: onlyValueType,
       );
+
+      if (!ref.mounted) {
+        return bills;
+      }
 
       state = AsyncValue.data(bills);
 
       if (bills.isNotEmpty) {
         ref.invalidate(
           monthlyBillsByPropertyAndPeriodProvider((
-            ownerId: ownerId,
-            propertyId: propertyId,
-            billingPeriodStart: billingPeriodStart,
+            ownerId: normalizedOwnerId,
+            propertyId: normalizedPropertyId,
+            billingPeriodStart: normalizedPeriodStart,
           )),
         );
         ref.invalidate(
           propertyMonthlyBillHistoryProvider((
-            ownerId: ownerId,
-            propertyId: propertyId,
+            ownerId: normalizedOwnerId,
+            propertyId: normalizedPropertyId,
           )),
         );
       }
 
       return bills;
     } catch (error, stackTrace) {
-      state = AsyncValue.error(error, stackTrace);
+      if (ref.mounted) {
+        state = AsyncValue.error(error, stackTrace);
+      }
       rethrow;
     }
   }
 
   void reset() {
+    if (!ref.mounted) {
+      return;
+    }
     state = const AsyncValue.data([]);
   }
 }

@@ -29,9 +29,12 @@ class CreateInitialRentRate {
       throw ArgumentError('Tenant ID cannot be empty.');
     }
 
-    if (request.amount <= 0) {
+    if (!request.amount.isFinite || request.amount <= 0) {
       throw ArgumentError('Rent amount must be greater than zero.');
     }
+
+    final trimmedTenantUserId = request.tenantUserId?.trim();
+    final trimmedPreviousRateId = request.previousRentRateId?.trim();
 
     return _repository.createInitialRentRate(
       CreateRentRateRequest(
@@ -39,10 +42,17 @@ class CreateInitialRentRate {
         propertyId: propertyId,
         unitId: unitId,
         tenantId: tenantId,
-        tenantUserId: request.tenantUserId?.trim(),
+        tenantUserId:
+            (trimmedTenantUserId == null || trimmedTenantUserId.isEmpty)
+            ? null
+            : trimmedTenantUserId,
         amount: request.amount,
         effectiveFrom: request.effectiveFrom,
         source: RentRateSource.initial,
+        previousRentRateId:
+            (trimmedPreviousRateId == null || trimmedPreviousRateId.isEmpty)
+            ? null
+            : trimmedPreviousRateId,
       ),
     );
   }

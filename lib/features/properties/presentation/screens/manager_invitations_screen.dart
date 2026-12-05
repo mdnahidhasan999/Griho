@@ -61,11 +61,13 @@ class _ManagerInvitationsScreenState
     return _managerInvitesFuture!;
   }
 
-  void _refreshManagerInvites(dynamic profile) {
+  Future<void> _refreshManagerInvites(dynamic profile) async {
+    final future = _fetchManagerInvites(profile);
     setState(() {
       _managerFutureUid = profile.uid.toString().trim();
-      _managerInvitesFuture = _fetchManagerInvites(profile);
+      _managerInvitesFuture = future;
     });
+    await future;
   }
 
   /// Runs targeted queries in parallel with limit(25) to minimize Firestore reads.
@@ -75,7 +77,7 @@ class _ManagerInvitationsScreenState
 
     final uid = profile.uid.toString().trim();
     final phone = (profile.phoneNumber ?? '').toString().trim();
-    final publicId = profile.publicId.toString().trim();
+    final publicId = (profile.publicId ?? '').toString().trim();
     final email = (profile.email ?? '').toString().trim();
 
     final queries = <Future<QuerySnapshot>>[
@@ -101,6 +103,11 @@ class _ManagerInvitationsScreenState
     );
 
     final list = results.values.toList();
+    _sortByCreatedAtDesc(list);
+    return list;
+  }
+
+  void _sortByCreatedAtDesc(_InviteDocList list) {
     list.sort((a, b) {
       final aT =
           (_inviteMap(a.data())['createdAt'] as Timestamp?)
@@ -112,7 +119,6 @@ class _ManagerInvitationsScreenState
           0;
       return bT.compareTo(aT);
     });
-    return list;
   }
 
   Future<void> _respondToInvitation(
@@ -180,7 +186,10 @@ class _ManagerInvitationsScreenState
       if (!mounted) {
         return;
       }
-      _refreshManagerInvites(profile);
+      await _refreshManagerInvites(profile);
+      if (!mounted) {
+        return;
+      }
       if (accept) {
         GrihoFeedback.showSuccess(
           context,
@@ -373,6 +382,77 @@ class _ManagerInvitationsScreenState
     }
   }
 
+  Future<void> _cancelInvitation(
+    QueryDocumentSnapshot doc,
+    String managerName,
+  ) async {
+    if (_processing) {
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel Invitation?'),
+        content: Text(
+          'Cancel the pending manager invitation sent to $managerName?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Cancel Invite'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) {
+      return;
+    }
+
+    setState(() => _processing = true);
+
+    try {
+      await doc.reference.delete();
+      if (!mounted) {
+        return;
+      }
+      GrihoFeedback.showInfo(context, 'Invitation cancelled.');
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      GrihoFeedback.showError(context, 'Failed to cancel invitation: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _processing = false);
+      }
+    }
+  }
+
+  String _managerEmptySubtitle(dynamic profile) {
+    final phone = (profile?.phoneNumber ?? '').toString().trim();
+    final publicId = (profile?.publicId ?? '').toString().trim();
+
+    final hints = <String>[
+      if (phone.isNotEmpty) 'Phone ($phone)',
+      if (publicId.isNotEmpty) 'Griho ID ($publicId)',
+    ];
+
+    if (hints.isEmpty) {
+      return 'When a property owner invites you as a manager, it will appear here.';
+    }
+
+    return 'When a property owner invites you via your ${hints.join(' or ')}, it will appear here.';
+  }
+
   Widget _buildInviteList(
     BuildContext context,
     ThemeData theme,
@@ -382,45 +462,65 @@ class _ManagerInvitationsScreenState
   ) {
     final visibleDocs = docs.where((doc) {
       final data = _inviteMap(doc.data());
-      return (data['status'] ?? '').toString() != 'revoked';
+      return (data['status'] ?? '').toString().trim().toLowerCase() !=
+          'revoked';
     }).toList();
 
+    _sortByCreatedAtDesc(visibleDocs);
+
     if (visibleDocs.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: GrihoStatusState(
-            icon: Iconsax.user_octagon,
-            title: isOwnerView
-                ? 'No manager invitations sent yet'
-                : 'No invitations found',
-            subtitle: isOwnerView
-                ? 'Assign a manager to help manage one of your buildings.'
-                : 'When a property owner invites you via your Phone (${profile?.phoneNumber}) or Griho ID (${profile?.publicId}), it will appear here.',
-            actionLabel: isOwnerView ? 'Invite Manager' : null,
-            onAction: isOwnerView
-                ? () => context.push(RouteNames.addManager)
-                : null,
+      return LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: GrihoStatusState(
+                  icon: Iconsax.user_octagon,
+                  title: isOwnerView
+                      ? 'No manager invitations sent yet'
+                      : 'No invitations found',
+                  subtitle: isOwnerView
+                      ? 'Assign a manager to help manage one of your buildings.'
+                      : _managerEmptySubtitle(profile),
+                  actionLabel: isOwnerView ? 'Invite Manager' : null,
+                  onAction: isOwnerView
+                      ? () => context.push(RouteNames.addManager)
+                      : null,
+                ),
+              ),
+            ),
           ),
         ),
       );
     }
 
     return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
       itemCount: visibleDocs.length,
       itemBuilder: (context, index) {
         final doc = visibleDocs[index];
         final data = _inviteMap(doc.data());
         final name = (data['managerName'] ?? data['name'] ?? 'Manager')
-            .toString();
-        final identifier = (data['identifier'] ?? '').toString();
+            .toString()
+            .trim();
+        final identifier = (data['identifier'] ?? '').toString().trim();
         final propertyName = (data['propertyName'] ?? 'Assigned Building')
-            .toString();
-        final propertyId = (data['propertyId'] ?? '').toString();
-        final managerUserId = (data['managerUserId'] ?? '').toString();
-        final status = (data['status'] ?? 'pending').toString();
-        final accessStatus = (data['accessStatus'] ?? 'active').toString();
+            .toString()
+            .trim();
+        final propertyId = (data['propertyId'] ?? '').toString().trim();
+        final managerUserId = (data['managerUserId'] ?? '').toString().trim();
+        final status = (data['status'] ?? 'pending')
+            .toString()
+            .trim()
+            .toLowerCase();
+        final accessStatus = (data['accessStatus'] ?? 'active')
+            .toString()
+            .trim()
+            .toLowerCase();
 
         final isPending = status == 'pending';
         final isAccepted = status == 'accepted';
@@ -474,14 +574,14 @@ class _ManagerInvitationsScreenState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          name,
+                          name.isEmpty ? 'Manager' : name,
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Building: $propertyName',
+                          'Building: ${propertyName.isEmpty ? 'Assigned Building' : propertyName}',
                           style: theme.textTheme.bodySmall?.copyWith(
                             fontWeight: FontWeight.w700,
                             color: theme.colorScheme.primary,
@@ -553,7 +653,7 @@ class _ManagerInvitationsScreenState
                                 invitationId: doc.id,
                                 managerUserId: managerUserId,
                                 propertyId: propertyId,
-                                managerName: name,
+                                managerName: name.isEmpty ? 'Manager' : name,
                                 currentlyActive: !isSuspended,
                               ),
                         icon: Icon(
@@ -578,7 +678,7 @@ class _ManagerInvitationsScreenState
                                 invitationId: doc.id,
                                 managerUserId: managerUserId,
                                 propertyId: propertyId,
-                                managerName: name,
+                                managerName: name.isEmpty ? 'Manager' : name,
                               ),
                         icon: const Icon(Iconsax.user_remove, size: 16),
                         label: const Text('Revoke Access'),
@@ -594,16 +694,10 @@ class _ManagerInvitationsScreenState
                   child: TextButton.icon(
                     onPressed: _processing
                         ? null
-                        : () async {
-                            await doc.reference.delete();
-                            if (!context.mounted) {
-                              return;
-                            }
-                            GrihoFeedback.showInfo(
-                              context,
-                              'Invitation cancelled.',
-                            );
-                          },
+                        : () => _cancelInvitation(
+                            doc,
+                            name.isEmpty ? 'this manager' : name,
+                          ),
                     icon: const Icon(
                       Iconsax.trash,
                       size: 16,
@@ -628,83 +722,54 @@ class _ManagerInvitationsScreenState
     final theme = Theme.of(context);
     final profileAsync = ref.watch(currentUserProfileProvider);
 
-    return profileAsync.when(
-      loading: () => const Scaffold(
-        body: GrihoLoadingView(message: 'Loading invitations...'),
-      ),
-      error: (err, _) => Scaffold(
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: GrihoStatusState(
-              icon: Iconsax.warning_2,
-              title: 'Unable to load profile',
-              subtitle: err.toString(),
-              actionLabel: 'Retry',
-              onAction: () => ref.invalidate(currentUserProfileProvider),
+    return PopScope(
+      canPop: !_processing,
+      child: profileAsync.when(
+        loading: () => const Scaffold(
+          body: GrihoLoadingView(message: 'Loading invitations...'),
+        ),
+        error: (err, _) => Scaffold(
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: GrihoStatusState(
+                icon: Iconsax.warning_2,
+                title: 'Unable to load profile',
+                subtitle: err.toString(),
+                actionLabel: 'Retry',
+                onAction: () => ref.invalidate(currentUserProfileProvider),
+              ),
             ),
           ),
         ),
-      ),
-      data: (profile) {
-        if (profile == null) {
-          return const Scaffold(
-            body: Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: GrihoStatusState(
-                  icon: Iconsax.user_remove,
-                  title: 'Profile not found',
-                  subtitle: 'Please sign in again.',
+        data: (profile) {
+          if (profile == null) {
+            return const Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: GrihoStatusState(
+                    icon: Iconsax.user_remove,
+                    title: 'Profile not found',
+                    subtitle: 'Please sign in again.',
+                  ),
                 ),
               ),
-            ),
-          );
-        }
-        final isOwnerView = profile.defaultDashboard == 'owner';
+            );
+          }
+          final isOwnerView = profile.defaultDashboard == 'owner';
 
-        return Scaffold(
-          appBar: AppBar(
-            title: Text(
-              isOwnerView
-                  ? 'Property Managers & Invites'
-                  : 'My Manager Invitations',
+          return Scaffold(
+            appBar: AppBar(
+              title: Text(
+                isOwnerView
+                    ? 'Property Managers & Invites'
+                    : 'My Manager Invitations',
+              ),
             ),
-          ),
-          body: isOwnerView
-              ? StreamBuilder<QuerySnapshot>(
-                  stream: _getOwnerStream(profile.uid),
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const GrihoLoadingView(
-                        message: 'Loading invitations...',
-                      );
-                    }
-                    if (snapshot.hasError) {
-                      return Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: GrihoStatusState(
-                            icon: Iconsax.warning_2,
-                            title: 'Error loading invitations',
-                            subtitle: '${snapshot.error}',
-                          ),
-                        ),
-                      );
-                    }
-                    return _buildInviteList(
-                      context,
-                      theme,
-                      profile,
-                      true,
-                      snapshot.data?.docs ?? const [],
-                    );
-                  },
-                )
-              : RefreshIndicator(
-                  onRefresh: () async => _refreshManagerInvites(profile),
-                  child: FutureBuilder<_InviteDocList>(
-                    future: _getManagerInvites(profile),
+            body: isOwnerView
+                ? StreamBuilder<QuerySnapshot>(
+                    stream: _getOwnerStream(profile.uid),
                     builder: (context, snapshot) {
                       if (snapshot.connectionState == ConnectionState.waiting) {
                         return const GrihoLoadingView(
@@ -719,8 +784,6 @@ class _ManagerInvitationsScreenState
                               icon: Iconsax.warning_2,
                               title: 'Error loading invitations',
                               subtitle: '${snapshot.error}',
-                              actionLabel: 'Retry',
-                              onAction: () => _refreshManagerInvites(profile),
                             ),
                           ),
                         );
@@ -729,21 +792,58 @@ class _ManagerInvitationsScreenState
                         context,
                         theme,
                         profile,
-                        false,
-                        snapshot.data ?? const [],
+                        true,
+                        snapshot.data?.docs ?? const [],
                       );
                     },
+                  )
+                : RefreshIndicator(
+                    onRefresh: () => _refreshManagerInvites(profile),
+                    child: FutureBuilder<_InviteDocList>(
+                      future: _getManagerInvites(profile),
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState ==
+                            ConnectionState.waiting) {
+                          return const GrihoLoadingView(
+                            message: 'Loading invitations...',
+                          );
+                        }
+                        if (snapshot.hasError) {
+                          return Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: GrihoStatusState(
+                                icon: Iconsax.warning_2,
+                                title: 'Error loading invitations',
+                                subtitle: '${snapshot.error}',
+                                actionLabel: 'Retry',
+                                onAction: () => _refreshManagerInvites(profile),
+                              ),
+                            ),
+                          );
+                        }
+                        return _buildInviteList(
+                          context,
+                          theme,
+                          profile,
+                          false,
+                          snapshot.data ?? const [],
+                        );
+                      },
+                    ),
                   ),
-                ),
-          floatingActionButton: isOwnerView
-              ? FloatingActionButton.extended(
-                  onPressed: () => context.push(RouteNames.addManager),
-                  icon: const Icon(Iconsax.user_add),
-                  label: const Text('Invite Manager'),
-                )
-              : null,
-        );
-      },
+            floatingActionButton: isOwnerView
+                ? FloatingActionButton.extended(
+                    onPressed: _processing
+                        ? null
+                        : () => context.push(RouteNames.addManager),
+                    icon: const Icon(Iconsax.user_add),
+                    label: const Text('Invite Manager'),
+                  )
+                : null,
+          );
+        },
+      ),
     );
   }
 }

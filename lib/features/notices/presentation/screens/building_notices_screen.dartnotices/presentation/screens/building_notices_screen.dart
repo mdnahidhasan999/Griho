@@ -10,6 +10,8 @@ import '../../../../../../auth/presentation/providers/auth_provider.dart';
 typedef JsonMap = Map<String, dynamic>;
 typedef TypedQuerySnapshot = QuerySnapshot<JsonMap>;
 
+String _normalizeNoticeRole(String? role) => (role ?? '').trim().toLowerCase();
+
 class _AccessibleBuilding {
   final String id;
   final String name;
@@ -23,10 +25,15 @@ class _AccessibleBuilding {
     required this.userRole,
   });
 
-  bool get canPost =>
-      userRole == 'owner' || userRole == 'manager' || userRole == 'caretaker';
+  String get normalizedRole => _normalizeNoticeRole(userRole);
 
-  bool get canDelete => userRole == 'owner' || userRole == 'manager';
+  bool get canPost =>
+      normalizedRole == 'owner' ||
+      normalizedRole == 'manager' ||
+      normalizedRole == 'caretaker';
+
+  bool get canDelete =>
+      normalizedRole == 'owner' || normalizedRole == 'manager';
 }
 
 class BuildingNoticesScreen extends ConsumerStatefulWidget {
@@ -46,8 +53,20 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
   String _noticesStreamKey = '';
 
   Stream<TypedQuerySnapshot> _getNoticesStream(List<String> propertyIds) {
-    final sorted = [...propertyIds]..sort();
+    final sorted =
+        propertyIds
+            .map((id) => id.trim())
+            .where((id) => id.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
     final key = sorted.join(',');
+    if (sorted.isEmpty) {
+      _noticesStreamKey = '';
+      _noticesStream = const Stream<TypedQuerySnapshot>.empty();
+      return _noticesStream!;
+    }
+
     if (_noticesStream == null || _noticesStreamKey != key) {
       _noticesStreamKey = key;
       _noticesStream = FirebaseFirestore.instance
@@ -60,17 +79,25 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
   }
 
   Future<List<_AccessibleBuilding>> _getBuildings(String uid) {
-    if (_buildingsFuture == null || _loadedForUid != uid) {
-      _loadedForUid = uid;
-      _buildingsFuture = _loadAllUserBuildings(uid);
+    final trimmedUid = uid.trim();
+    if (trimmedUid.isEmpty) {
+      return Future.value(const <_AccessibleBuilding>[]);
+    }
+    if (_buildingsFuture == null || _loadedForUid != trimmedUid) {
+      _loadedForUid = trimmedUid;
+      _buildingsFuture = _loadAllUserBuildings(trimmedUid);
     }
     return _buildingsFuture!;
   }
 
   void _refreshBuildings(String uid) {
+    if (!mounted) return;
+    final trimmedUid = uid.trim();
     setState(() {
-      _loadedForUid = uid;
-      _buildingsFuture = _loadAllUserBuildings(uid);
+      _loadedForUid = trimmedUid.isEmpty ? null : trimmedUid;
+      _buildingsFuture = trimmedUid.isEmpty
+          ? Future.value(const <_AccessibleBuilding>[])
+          : _loadAllUserBuildings(trimmedUid);
       _noticesStream = null;
       _noticesStreamKey = '';
     });
@@ -108,9 +135,12 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
 
     for (final doc in results[0].docs) {
       final d = doc.data();
-      byId[doc.id] = _AccessibleBuilding(
-        id: doc.id,
-        name: (d['name'] ?? 'Building').toString(),
+      final pId = doc.id.trim();
+      if (pId.isEmpty) continue;
+      final name = (d['name'] ?? '').toString().trim();
+      byId[pId] = _AccessibleBuilding(
+        id: pId,
+        name: name.isEmpty ? 'Building' : name,
         ownerId: uid,
         userRole: 'owner',
       );
@@ -122,9 +152,10 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
       if (pId.isEmpty || byId.containsKey(pId)) {
         continue;
       }
+      final name = (d['propertyName'] ?? '').toString().trim();
       byId[pId] = _AccessibleBuilding(
         id: pId,
-        name: (d['propertyName'] ?? 'Managed Building').toString(),
+        name: name.isEmpty ? 'Managed Building' : name,
         ownerId: (d['ownerId'] ?? '').toString().trim(),
         userRole: 'manager',
       );
@@ -136,12 +167,13 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
       if (pId.isEmpty || byId.containsKey(pId)) {
         continue;
       }
-      final staffRole = (d['staffRole'] ?? 'caretaker').toString().trim();
+      final staffRole = _normalizeNoticeRole(d['staffRole']?.toString());
+      final name = (d['propertyName'] ?? '').toString().trim();
       byId[pId] = _AccessibleBuilding(
         id: pId,
-        name: (d['propertyName'] ?? 'Assigned Building').toString(),
+        name: name.isEmpty ? 'Assigned Building' : name,
         ownerId: (d['ownerId'] ?? '').toString().trim(),
-        userRole: staffRole,
+        userRole: staffRole.isEmpty ? 'caretaker' : staffRole,
       );
     }
 
@@ -156,15 +188,13 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
       if (propName.isEmpty) {
         try {
           final pSnap = await db.collection('properties').doc(pId).get();
-          propName = (pSnap.data()?['name'] ?? 'My Building').toString();
-        } catch (_) {
-          propName = 'My Building';
-        }
+          propName = (pSnap.data()?['name'] ?? '').toString().trim();
+        } catch (_) {}
       }
 
       byId[pId] = _AccessibleBuilding(
         id: pId,
-        name: propName,
+        name: propName.isEmpty ? 'My Building' : propName,
         ownerId: (d['ownerId'] ?? '').toString().trim(),
         userRole: 'tenant',
       );
@@ -178,16 +208,35 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
     required String actorName,
     required List<_AccessibleBuilding> postableBuildings,
   }) {
+    if (!mounted || postableBuildings.isEmpty) return;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => _CreateNoticeModal(
-        actorUid: actorUid,
+        actorUid: actorUid.trim(),
         actorName: actorName,
         buildings: postableBuildings,
       ),
     );
+  }
+
+  Future<void> _deleteNotice(
+    BuildContext context,
+    DocumentSnapshot<JsonMap> doc,
+  ) async {
+    try {
+      await doc.reference.delete();
+      if (!context.mounted) {
+        return;
+      }
+      GrihoFeedback.showInfo(context, 'Notice deleted.');
+    } catch (e) {
+      if (!context.mounted) {
+        return;
+      }
+      GrihoFeedback.showError(context, 'Could not delete notice: $e');
+    }
   }
 
   String _formatDate(dynamic timestamp) {
@@ -252,10 +301,13 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
             );
           }
 
+          final ownerUid = profile.uid.trim();
+
           return FutureBuilder<List<_AccessibleBuilding>>(
-            future: _getBuildings(profile.uid),
+            future: _getBuildings(ownerUid),
             builder: (context, buildingsSnap) {
-              if (buildingsSnap.connectionState == ConnectionState.waiting) {
+              if (buildingsSnap.connectionState == ConnectionState.waiting &&
+                  !buildingsSnap.hasData) {
                 return const GrihoLoadingView(
                   message: 'Loading your buildings...',
                 );
@@ -267,7 +319,7 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
 
               if (buildings.isEmpty) {
                 return RefreshIndicator(
-                  onRefresh: () async => _refreshBuildings(profile.uid),
+                  onRefresh: () async => _refreshBuildings(ownerUid),
                   child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(24),
@@ -295,7 +347,7 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
                   : <String>[validSelected];
 
               return RefreshIndicator(
-                onRefresh: () async => _refreshBuildings(profile.uid),
+                onRefresh: () async => _refreshBuildings(ownerUid),
                 child: Column(
                   children: [
                     if (buildings.length > 1)
@@ -332,7 +384,8 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
                       child: StreamBuilder<TypedQuerySnapshot>(
                         stream: _getNoticesStream(queryPropertyIds),
                         builder: (context, snap) {
-                          if (snap.connectionState == ConnectionState.waiting) {
+                          if (snap.connectionState == ConnectionState.waiting &&
+                              !snap.hasData) {
                             return const GrihoLoadingView(
                               message: 'Loading announcements...',
                             );
@@ -347,14 +400,16 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
                                   title: 'Unable to load notices',
                                   subtitle: '${snap.error}',
                                   actionLabel: 'Retry',
-                                  onAction: () =>
-                                      _refreshBuildings(profile.uid),
+                                  onAction: () => _refreshBuildings(ownerUid),
                                 ),
                               ),
                             );
                           }
 
-                          final docs = [...(snap.data?.docs ?? const [])];
+                          final docs = [
+                            ...(snap.data?.docs ??
+                                const <QueryDocumentSnapshot<JsonMap>>[]),
+                          ];
                           docs.sort((a, b) {
                             final at = a.data()['createdAt'];
                             final bt = b.data()['createdAt'];
@@ -402,11 +457,13 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
                               final message = (d['message'] ?? '').toString();
                               final priority = (d['priority'] ?? 'normal')
                                   .toString()
+                                  .trim()
                                   .toLowerCase();
                               final postedBy = (d['postedByName'] ?? 'Admin')
                                   .toString();
                               final postedRole = (d['postedByRole'] ?? '')
-                                  .toString();
+                                  .toString()
+                                  .trim();
 
                               final isUrgent =
                                   priority == 'urgent' || priority == 'high';
@@ -484,16 +541,8 @@ class _BuildingNoticesScreenState extends ConsumerState<BuildingNoticesScreen> {
                                                 size: 19,
                                                 color: GrihoColors.error,
                                               ),
-                                              onPressed: () async {
-                                                await doc.reference.delete();
-                                                if (!context.mounted) {
-                                                  return;
-                                                }
-                                                GrihoFeedback.showInfo(
-                                                  context,
-                                                  'Notice deleted.',
-                                                );
-                                              },
+                                              onPressed: () =>
+                                                  _deleteNotice(context, doc),
                                             ),
                                         ],
                                       ),
@@ -609,7 +658,9 @@ class _CreateNoticeModalState extends State<_CreateNoticeModal> {
   @override
   void initState() {
     super.initState();
-    _selectedPropertyId = widget.buildings.first.id;
+    _selectedPropertyId = widget.buildings.isNotEmpty
+        ? widget.buildings.first.id
+        : '';
   }
 
   @override
@@ -620,6 +671,10 @@ class _CreateNoticeModalState extends State<_CreateNoticeModal> {
   }
 
   Future<void> _publish() async {
+    if (_posting || widget.buildings.isEmpty) {
+      return;
+    }
+
     final title = _titleCtrl.text.trim();
     final message = _messageCtrl.text.trim();
     if (title.isEmpty || message.isEmpty) {
@@ -634,8 +689,8 @@ class _CreateNoticeModalState extends State<_CreateNoticeModal> {
 
     setState(() => _posting = true);
     try {
-      var ownerId = building.ownerId;
-      if (ownerId.isEmpty) {
+      var ownerId = building.ownerId.trim();
+      if (ownerId.isEmpty && building.id.isNotEmpty) {
         final propSnap = await FirebaseFirestore.instance
             .collection('properties')
             .doc(building.id)
@@ -645,14 +700,14 @@ class _CreateNoticeModalState extends State<_CreateNoticeModal> {
 
       await FirebaseFirestore.instance.collection('buildingNotices').add({
         'ownerId': ownerId,
-        'propertyId': building.id,
+        'propertyId': building.id.trim(),
         'propertyName': building.name,
         'title': title,
         'message': message,
         'priority': _priority,
-        'postedByUid': widget.actorUid,
+        'postedByUid': widget.actorUid.trim(),
         'postedByName': widget.actorName,
-        'postedByRole': building.userRole,
+        'postedByRole': building.normalizedRole,
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -702,7 +757,7 @@ class _CreateNoticeModalState extends State<_CreateNoticeModal> {
                     )
                     .toList(),
                 onChanged: (v) {
-                  if (v != null) {
+                  if (v != null && mounted) {
                     setState(() => _selectedPropertyId = v);
                   }
                 },
@@ -724,18 +779,13 @@ class _CreateNoticeModalState extends State<_CreateNoticeModal> {
               maxLines: 3,
               textCapitalization: TextCapitalization.sentences,
             ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: _priority,
-              decoration: const InputDecoration(labelText: 'Urgency Level'),
-              items: const [
-                DropdownMenuItem(value: 'normal', child: Text('Normal')),
-                DropdownMenuItem(value: 'important', child: Text('Important')),
-                DropdownMenuItem(value: 'urgent', child: Text('Urgent')),
-              ],
-              onChanged: (v) {
-                if (v != null) {
-                  setState(() => _priority = v);
+            const SizedBox(height: 14),
+            _NoticeUrgencySelector(
+              selected: _priority,
+              enabled: !_posting,
+              onChanged: (value) {
+                if (mounted) {
+                  setState(() => _priority = value);
                 }
               },
             ),
@@ -749,6 +799,153 @@ class _CreateNoticeModalState extends State<_CreateNoticeModal> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _UrgencyChoice {
+  const _UrgencyChoice({
+    required this.value,
+    required this.label,
+    required this.icon,
+    required this.tone,
+  });
+
+  final String value;
+  final String label;
+  final IconData icon;
+  final String tone;
+}
+
+class _NoticeUrgencySelector extends StatelessWidget {
+  const _NoticeUrgencySelector({
+    required this.selected,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final String selected;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+
+  static const List<_UrgencyChoice> _options = <_UrgencyChoice>[
+    _UrgencyChoice(
+      value: 'normal',
+      label: 'Normal',
+      icon: Iconsax.info_circle,
+      tone: 'primary',
+    ),
+    _UrgencyChoice(
+      value: 'important',
+      label: 'Important',
+      icon: Iconsax.notification_status,
+      tone: 'warning',
+    ),
+    _UrgencyChoice(
+      value: 'urgent',
+      label: 'Urgent',
+      icon: Iconsax.danger,
+      tone: 'error',
+    ),
+  ];
+
+  Color _accentForTone(BuildContext context, String tone) {
+    switch (tone) {
+      case 'warning':
+        return GrihoColors.warning;
+      case 'error':
+        return GrihoColors.error;
+      default:
+        return Theme.of(context).colorScheme.primary;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Urgency Level',
+          style: theme.textTheme.labelLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            for (var i = 0; i < _options.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Expanded(
+                child: Builder(
+                  builder: (context) {
+                    final opt = _options[i];
+                    final isSelected = selected == opt.value;
+                    final accent = _accentForTone(context, opt.tone);
+
+                    return Material(
+                      color: isSelected
+                          ? accent.withValues(alpha: 0.14)
+                          : theme.colorScheme.surfaceContainerLow,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(
+                          color: isSelected
+                              ? accent
+                              : theme.colorScheme.outlineVariant,
+                          width: isSelected ? 1.6 : 1.0,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: enabled ? () => onChanged(opt.value) : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 11,
+                            horizontal: 8,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                opt.icon,
+                                size: 16,
+                                color: isSelected
+                                    ? accent
+                                    : theme.colorScheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  opt.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: isSelected
+                                        ? FontWeight.w900
+                                        : FontWeight.w600,
+                                    color: isSelected
+                                        ? accent
+                                        : theme.colorScheme.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
     );
   }
 }

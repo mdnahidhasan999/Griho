@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../domain/entities/rent_rate.dart';
@@ -93,7 +94,7 @@ class RentRateModel extends RentRate {
     if (value is num) {
       final result = value.toDouble();
 
-      if (result <= 0) {
+      if (!result.isFinite || result <= 0) {
         throw StateError('Rent rate field "$field" must be greater than zero.');
       }
 
@@ -136,15 +137,18 @@ class RentRateModel extends RentRate {
   static RentRateSource _readSource(Map<String, dynamic> data) {
     final value = data['source'];
 
-    if (value is! String) {
+    if (value is! String || value.trim().isEmpty) {
       throw StateError('Rent rate field "source" is missing or invalid.');
     }
 
-    return RentRateSource.values.firstWhere(
-      (source) => source.name == value,
-      orElse: () {
-        throw StateError('Unknown rent rate source: $value');
-      },
-    );
+    final normalized = value.trim().toLowerCase();
+
+    for (final source in RentRateSource.values) {
+      if (source.name.toLowerCase() == normalized) {
+        return source;
+      }
+    }
+
+    throw StateError('Unknown rent rate source: $value');
   }
 }

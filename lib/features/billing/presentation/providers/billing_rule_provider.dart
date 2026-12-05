@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/datasources/billing_rule_datasource.dart';
@@ -39,8 +40,8 @@ final propertyBillingRulesProvider =
       final repository = ref.read(billingRuleRepositoryProvider);
 
       return repository.getPropertyBillingRules(
-        ownerId: params.ownerId,
-        propertyId: params.propertyId,
+        ownerId: params.ownerId.trim(),
+        propertyId: params.propertyId.trim(),
       );
     });
 
@@ -48,7 +49,7 @@ final updateBillingRuleProvider =
     Provider<Future<BillingRule> Function(UpdateBillingRuleRequest request)>((
       ref,
     ) {
-      final repository = ref.watch(billingRuleRepositoryProvider);
+      final repository = ref.read(billingRuleRepositoryProvider);
 
       return repository.updateBillingRule;
     });
@@ -57,7 +58,7 @@ final deactivateBillingRuleProvider =
     Provider<
       Future<void> Function({required String ruleId, required String ownerId})
     >((ref) {
-      final repository = ref.watch(billingRuleRepositoryProvider);
+      final repository = ref.read(billingRuleRepositoryProvider);
 
       return repository.deactivateBillingRule;
     });

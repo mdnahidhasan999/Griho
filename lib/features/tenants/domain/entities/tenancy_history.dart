@@ -69,12 +69,18 @@ class TenancyHistory {
     TenancyHistoryStatus? status,
     DateTime? createdAt,
   }) {
+    final resolvedRent = identical(monthlyRent, _keep)
+        ? this.monthlyRent
+        : (monthlyRent is num && monthlyRent.toDouble().isFinite
+              ? monthlyRent.toDouble()
+              : null);
+
     return TenancyHistory(
       id: id ?? this.id,
       tenantId: tenantId ?? this.tenantId,
       tenantUserId: identical(tenantUserId, _keep)
           ? this.tenantUserId
-          : tenantUserId as String?,
+          : (tenantUserId is String ? tenantUserId : null),
       ownerId: ownerId ?? this.ownerId,
       propertyId: propertyId ?? this.propertyId,
       tenantName: tenantName ?? this.tenantName,
@@ -82,16 +88,14 @@ class TenancyHistory {
       propertyCode: propertyCode ?? this.propertyCode,
       propertyAddress: identical(propertyAddress, _keep)
           ? this.propertyAddress
-          : propertyAddress as String?,
+          : (propertyAddress is String ? propertyAddress : null),
       unitId: unitId ?? this.unitId,
       unitNumber: unitNumber ?? this.unitNumber,
       unitName: identical(unitName, _keep)
           ? this.unitName
-          : unitName as String?,
+          : (unitName is String ? unitName : null),
       floorNumber: floorNumber ?? this.floorNumber,
-      monthlyRent: identical(monthlyRent, _keep)
-          ? this.monthlyRent
-          : monthlyRent as double?,
+      monthlyRent: resolvedRent,
       startedAt: startedAt ?? this.startedAt,
       endedAt: endedAt ?? this.endedAt,
       status: status ?? this.status,

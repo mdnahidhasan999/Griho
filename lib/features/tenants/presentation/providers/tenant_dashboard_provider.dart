@@ -52,7 +52,7 @@ final currentTenantProvider = FutureProvider<Tenant?>((ref) async {
     return null;
   }
 
-  final repository = ref.read(tenantRepositoryProvider);
+  final repository = ref.watch(tenantRepositoryProvider);
   return repository.getTenantByUserId(userId);
 });
 
@@ -87,7 +87,7 @@ final pendingTenantInvitationForCurrentUserProvider =
         return;
       }
 
-      final repository = ref.read(tenantInvitationRepositoryProvider);
+      final repository = ref.watch(tenantInvitationRepositoryProvider);
       yield* repository.watchPendingInvitationByTenantId(tenantId);
     });
 
@@ -101,12 +101,12 @@ final currentUserTenancyHistoryProvider = FutureProvider<List<TenancyHistory>>((
   final firebaseUser = ref.watch(currentFirebaseUserProvider);
 
   if (firebaseUser == null) {
-    return const [];
+    return const <TenancyHistory>[];
   }
 
   final userId = firebaseUser.uid.trim();
   if (userId.isEmpty) {
-    return const [];
+    return const <TenancyHistory>[];
   }
 
   return ref.watch(myTenancyHistoryProvider(userId).future);
@@ -190,13 +190,10 @@ final currentTenantMonthlyBillsProvider = FutureProvider<List<MonthlyBill>>((
     billingPeriodStart: billingPeriodStart,
   );
 
-  final results = await Future.wait<dynamic>([
+  final (bills, rents) = await (
     ref.watch(monthlyBillsByTenantAndPeriodProvider(params).future),
     ref.watch(monthlyRentsByTenantAndPeriodProvider(params).future),
-  ]);
-
-  final bills = results[0] as List<MonthlyBill>;
-  final rents = results[1] as List<MonthlyRent>;
+  ).wait;
 
   final combinedBills = <MonthlyBill>[
     ...bills,
@@ -228,7 +225,7 @@ final currentTenantMonthlyBillsProvider = FutureProvider<List<MonthlyBill>>((
       return a.id.compareTo(b.id);
     });
 
-  return sortedBills;
+  return List.unmodifiable(sortedBills);
 });
 
 MonthlyBill _monthlyRentToBill(MonthlyRent rent) {
@@ -370,7 +367,7 @@ class TenantDashboardData {
       currentProperty: null,
       currentUnit: null,
       pendingInvitation: null,
-      tenancyHistory: [],
+      tenancyHistory: <TenancyHistory>[],
     );
   }
 }
@@ -388,22 +385,29 @@ final tenantDashboardProvider = FutureProvider<TenantDashboardData>((
     return TenantDashboardData.empty();
   }
 
-  final results = await Future.wait<dynamic>([
+  final (
+    appUser,
+    tenant,
+    currentProperty,
+    currentUnit,
+    pendingInvitation,
+    tenancyHistory,
+  ) = await (
     ref.watch(currentAppUserProvider.future),
     ref.watch(currentTenantProvider.future),
     ref.watch(currentTenantPropertyProvider.future),
     ref.watch(currentTenantUnitProvider.future),
     ref.watch(pendingTenantInvitationForCurrentUserProvider.future),
     ref.watch(currentUserTenancyHistoryProvider.future),
-  ]);
+  ).wait;
 
   return TenantDashboardData(
     firebaseUser: firebaseUser,
-    appUser: results[0] as AppUser?,
-    tenant: results[1] as Tenant?,
-    currentProperty: results[2] as Property?,
-    currentUnit: results[3] as Unit?,
-    pendingInvitation: results[4] as TenantInvitation?,
-    tenancyHistory: results[5] as List<TenancyHistory>,
+    appUser: appUser,
+    tenant: tenant,
+    currentProperty: currentProperty,
+    currentUnit: currentUnit,
+    pendingInvitation: pendingInvitation,
+    tenancyHistory: tenancyHistory,
   );
 });

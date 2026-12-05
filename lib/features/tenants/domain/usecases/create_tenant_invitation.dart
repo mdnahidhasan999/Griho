@@ -131,6 +131,10 @@ class CreateTenantInvitation {
   }
 
   bool _looksLikePhoneNumber(String phone) {
+    if (!RegExp(r'^[+\d\s\-()]+$').hasMatch(phone)) {
+      return false;
+    }
+
     // Basic format check only. The DataSource performs the
     // application's phone normalization and validation.
     final digits = phone.replaceAll(RegExp(r'\D'), '');

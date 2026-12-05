@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../domain/entities/unit.dart';
@@ -16,14 +17,19 @@ class UnitModel extends Unit {
   });
 
   factory UnitModel.fromEntity(Unit unit) {
+    final trimmedName = unit.name?.trim();
+    final trimmedTenantId = unit.tenantUserId?.trim();
+
     return UnitModel(
-      id: unit.id,
-      propertyId: unit.propertyId,
+      id: unit.id.trim(),
+      propertyId: unit.propertyId.trim(),
       floorNumber: unit.floorNumber,
-      unitNumber: unit.unitNumber,
-      name: unit.name,
+      unitNumber: unit.unitNumber.trim(),
+      name: (trimmedName == null || trimmedName.isEmpty) ? null : trimmedName,
       status: unit.status,
-      tenantUserId: unit.tenantUserId,
+      tenantUserId: (trimmedTenantId == null || trimmedTenantId.isEmpty)
+          ? null
+          : trimmedTenantId,
       createdAt: unit.createdAt,
       updatedAt: unit.updatedAt,
     );
@@ -39,7 +45,7 @@ class UnitModel extends Unit {
     }
 
     return UnitModel(
-      id: document.id,
+      id: document.id.trim(),
       propertyId: _readRequiredString(data, 'propertyId'),
       floorNumber: _readRequiredInt(data, 'floorNumber'),
       unitNumber: _readRequiredString(data, 'unitNumber'),
@@ -97,7 +103,7 @@ class UnitModel extends Unit {
       return value;
     }
 
-    if (value is num) {
+    if (value is num && value.isFinite) {
       return value.toInt();
     }
 
@@ -115,14 +121,22 @@ class UnitModel extends Unit {
       return value;
     }
 
+    if (value is String) {
+      final parsed = DateTime.tryParse(value.trim());
+      if (parsed != null) {
+        return parsed;
+      }
+    }
+
     throw StateError('Unit field "$field" is missing or invalid.');
   }
 
   static UnitStatus _unitStatusFromString(String value) {
+    final normalized = value.trim();
     return UnitStatus.values.firstWhere(
-      (status) => status.name == value,
+      (status) => status.name == normalized,
       orElse: () {
-        throw StateError('Unknown unit status: $value');
+        throw StateError('Unknown unit status: $normalized');
       },
     );
   }

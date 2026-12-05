@@ -6,11 +6,21 @@ service cloud.firestore {
     // ============================================================
     // USERS
     // ============================================================
-
-    match /users/{userId} {
+match /users/{userId} {
 
       allow get: if isAuthenticated()
-                 && request.auth.uid == userId;
+                 && (
+                   request.auth.uid == userId
+                   || (
+                     exists(/databases/$(database)/documents/tenantAccess/$(userId))
+                     && (
+                       get(/databases/$(database)/documents/tenantAccess/$(userId)).data.ownerId == request.auth.uid
+                       || isPropertyManager(
+                            get(/databases/$(database)/documents/tenantAccess/$(userId)).data.propertyId
+                          )
+                     )
+                   )
+                 );
 
       allow create: if isAuthenticated()
                     && request.auth.uid == userId

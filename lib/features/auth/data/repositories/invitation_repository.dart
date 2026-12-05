@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../../domain/entities/invitation.dart';
 import '../../domain/repositories/invitation_repository.dart';
 import '../datasources/invitation_datasource.dart';
@@ -16,23 +17,28 @@ class InvitationRepositoryImpl implements InvitationRepository {
 
   @override
   Future<Invitation?> getInvitationById(String invitationId) {
-    return _dataSource.getInvitationById(invitationId);
+    return _dataSource.getInvitationById(invitationId.trim());
   }
 
   @override
   Future<Invitation?> getPendingInvitationByCode(String invitationCode) {
-    return _dataSource.getPendingInvitationByCode(invitationCode);
+    return _dataSource.getPendingInvitationByCode(invitationCode.trim());
   }
 
   @override
   Future<List<Invitation>> getPendingInvitationsForUser({
     required String userId,
     required String phoneNumber,
-  }) {
-    return _dataSource.getPendingInvitationsForUser(
-      userId: userId,
-      phoneNumber: phoneNumber,
+  }) async {
+    final models = await _dataSource.getPendingInvitationsForUser(
+      userId: userId.trim(),
+      phoneNumber: phoneNumber.trim(),
     );
+
+    final invitations = List<Invitation>.from(models)
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+    return invitations;
   }
 
   @override

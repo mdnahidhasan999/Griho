@@ -26,8 +26,11 @@ class GrihoHomeAppBar extends ConsumerWidget implements PreferredSizeWidget {
   Size get preferredSize =>
       Size.fromHeight(kToolbarHeight + (bottom?.preferredSize.height ?? 0.0));
 
-  String _roleLabel(String role) {
-    switch (role) {
+  String _normalizeRole(String? role) => (role ?? '').trim().toLowerCase();
+
+  String _roleLabel(String? role) {
+    final normalized = _normalizeRole(role);
+    switch (normalized) {
       case 'owner':
         return 'Property Owner';
       case 'manager':
@@ -39,12 +42,13 @@ class GrihoHomeAppBar extends ConsumerWidget implements PreferredSizeWidget {
       case 'electrician':
         return 'Electrician';
       default:
-        return role;
+        final trimmed = (role ?? '').trim();
+        return trimmed.isEmpty ? 'Role' : trimmed;
     }
   }
 
-  String _routeForRole(String role) {
-    switch (role) {
+  String _routeForRole(String? role) {
+    switch (_normalizeRole(role)) {
       case 'owner':
         return RouteNames.ownerHome;
       case 'manager':
@@ -65,10 +69,17 @@ class GrihoHomeAppBar extends ConsumerWidget implements PreferredSizeWidget {
     WidgetRef ref,
     AppUser profile,
   ) async {
-    final roles = profile.availableRoles;
+    final roles = profile.availableRoles
+        .map(_normalizeRole)
+        .where((r) => r.isNotEmpty)
+        .toSet()
+        .toList();
     if (roles.length <= 1) {
       return;
     }
+
+    final currentRole = _normalizeRole(profile.defaultDashboard);
+    final uid = profile.uid.trim();
 
     await showDialog<void>(
       context: context,
@@ -78,15 +89,16 @@ class GrihoHomeAppBar extends ConsumerWidget implements PreferredSizeWidget {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: roles.map((role) {
-              final isCurrent = role == profile.defaultDashboard;
+              final isCurrent = role == currentRole;
               return ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
                 leading: Icon(
                   isCurrent
                       ? Icons.radio_button_checked_rounded
                       : Icons.radio_button_unchecked_rounded,
-                  color: isCurrent
-                      ? Theme.of(context).colorScheme.primary
-                      : null,
+                  color: isCurrent ? GrihoColors.emerald : null,
                 ),
                 title: Text(
                   _roleLabel(role),
@@ -100,16 +112,27 @@ class GrihoHomeAppBar extends ConsumerWidget implements PreferredSizeWidget {
                     return;
                   }
 
-                  try {
-                    await ref
-                        .read(userProfileRepositoryProvider)
-                        .updateDefaultDashboard(uid: profile.uid, role: role);
-                    ref.invalidate(currentUserProfileProvider);
-                  } catch (_) {}
-
-                  if (context.mounted) {
-                    context.go(_routeForRole(role));
+                  var savedDefault = false;
+                  if (uid.isNotEmpty) {
+                    try {
+                      await ref
+                          .read(userProfileRepositoryProvider)
+                          .updateDefaultDashboard(uid: uid, role: role);
+                      savedDefault = true;
+                      ref.invalidate(currentUserProfileProvider);
+                    } catch (_) {}
                   }
+
+                  if (!context.mounted) {
+                    return;
+                  }
+                  if (!savedDefault) {
+                    GrihoFeedback.showWarning(
+                      context,
+                      'Switched console for this session.',
+                    );
+                  }
+                  context.go(_routeForRole(role));
                 },
               );
             }).toList(),
@@ -122,12 +145,28 @@ class GrihoHomeAppBar extends ConsumerWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(currentUserProfileProvider).value;
-    final hasMultipleRoles = (profile?.availableRoles.length ?? 0) > 1;
+    final uniqueRoles =
+        profile?.availableRoles
+            .map(_normalizeRole)
+            .where((r) => r.isNotEmpty)
+            .toSet()
+            .toList() ??
+        const <String>[];
+    final hasMultipleRoles = uniqueRoles.length > 1;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fgColor = isDark ? Colors.white : GrihoColors.deepTeal;
 
     return AppBar(
       elevation: 0,
       scrolledUnderElevation: 0,
       backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      foregroundColor: fgColor,
+      iconTheme: IconThemeData(color: fgColor),
+      actionsIconTheme: IconThemeData(color: fgColor),
+      systemOverlayStyle:
+          (isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+              .copyWith(statusBarColor: Colors.transparent),
       centerTitle: false,
       title: GrihoLogo(size: 38, showWordmark: true, subtitle: consoleLabel),
       actions: [
@@ -169,6 +208,8 @@ class GrihoHomeTopHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final trimmedId = publicId.trim();
 
     return Row(
       children: [
@@ -195,19 +236,29 @@ class GrihoHomeTopHeader extends StatelessWidget {
             ],
           ),
         ),
-        if (publicId.isNotEmpty)
+        if (trimmedId.isNotEmpty)
           ActionChip(
-            avatar: Icon(
+            backgroundColor: isDark ? GrihoColors.darkCard : Colors.white,
+            side: BorderSide(
+              color: isDark
+                  ? theme.colorScheme.outlineVariant
+                  : GrihoColors.softMint,
+            ),
+            avatar: const Icon(
               Iconsax.copy,
               size: 15,
-              color: theme.colorScheme.primary,
+              color: GrihoColors.emerald,
             ),
             label: Text(
-              publicId,
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11),
+              trimmedId,
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 11,
+                color: isDark ? Colors.white : GrihoColors.deepTeal,
+              ),
             ),
             onPressed: () {
-              Clipboard.setData(ClipboardData(text: publicId));
+              Clipboard.setData(ClipboardData(text: trimmedId));
               GrihoFeedback.showSuccess(context, 'Griho ID copied.');
             },
           ),

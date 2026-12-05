@@ -26,7 +26,7 @@ final currentTenantPendingInvitationProvider =
         return;
       }
 
-      final repository = ref.read(tenantInvitationRepositoryProvider);
+      final repository = ref.watch(tenantInvitationRepositoryProvider);
 
       yield* repository.watchPendingInvitationByTenantId(tenantId);
     });

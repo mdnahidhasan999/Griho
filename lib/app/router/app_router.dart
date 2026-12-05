@@ -45,6 +45,7 @@ import '../../features/tenants/presentation/screens/add_tenant_screen.dart';
 import '../../features/tenants/presentation/screens/edit_tenant_screen.dart';
 import '../../features/tenants/presentation/screens/owner_tenant_list_screen.dart';
 import '../../features/tenants/presentation/screens/tenant_details_screen.dart';
+
 import '../../features/tenants/presentation/screens/tenant_home_invitation_gate_screen.dart';
 import '../../features/tenants/presentation/screens/tenant_invitation_receive_screen.dart';
 import '../../features/tenants/presentation/screens/tenant_invitations_screen.dart';
@@ -414,7 +415,7 @@ abstract final class AppRouter {
         GoRoute(
           path: RouteNames.tenantDetails,
           builder: (context, state) {
-            final tenantId = state.pathParameters['tenantId'];
+            final tenantId = state.pathParameters['tenantId']?.trim();
             if (tenantId == null || tenantId.isEmpty) {
               return const Scaffold(
                 body: Center(child: Text('Invalid tenant ID.')),

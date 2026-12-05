@@ -21,19 +21,43 @@ class _ActivityAuditLogScreenState
   Future<HomeDocList>? _logsFuture;
   String? _cachedKey;
 
+  DateTime? _parseCreatedAt(dynamic value) {
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+    if (value is DateTime) {
+      return value;
+    }
+    if (value is int) {
+      return DateTime.fromMillisecondsSinceEpoch(value);
+    }
+    return null;
+  }
+
   Future<HomeDocList> _getOrLoadLogs(String uid, String? dashboard) {
-    final key = '${uid}_${dashboard ?? ''}';
+    final normalizedUid = uid.trim();
+    final key = '${normalizedUid}_${(dashboard ?? '').trim()}';
     if (_logsFuture == null || _cachedKey != key) {
       _cachedKey = key;
-      _logsFuture = _fetchLogs(uid: uid, isOwner: dashboard == 'owner');
+      _logsFuture = _fetchLogs(
+        uid: normalizedUid,
+        isOwner: dashboard == 'owner',
+      );
     }
     return _logsFuture!;
   }
 
   Future<void> _refreshLogs(String uid, String? dashboard) async {
-    final future = _fetchLogs(uid: uid, isOwner: dashboard == 'owner');
+    final normalizedUid = uid.trim();
+    final future = _fetchLogs(
+      uid: normalizedUid,
+      isOwner: dashboard == 'owner',
+    );
+    if (!mounted) {
+      return;
+    }
     setState(() {
-      _cachedKey = '${uid}_${dashboard ?? ''}';
+      _cachedKey = '${normalizedUid}_${(dashboard ?? '').trim()}';
       _logsFuture = future;
     });
     await future;
@@ -44,15 +68,22 @@ class _ActivityAuditLogScreenState
     required String uid,
     required bool isOwner,
   }) async {
+    if (uid.isEmpty) {
+      return const <QueryDocumentSnapshot>[];
+    }
+
     final firestore = FirebaseFirestore.instance;
+    final docsById = <String, QueryDocumentSnapshot>{};
 
     if (isOwner) {
-      final snap = await firestore
+      final ownerSnap = await firestore
           .collection('activityLogs')
           .where('ownerId', isEqualTo: uid)
           .limit(60)
           .get();
-      return _sortByDateDesc(snap.docs);
+      for (final doc in ownerSnap.docs) {
+        docsById[doc.id] = doc;
+      }
     }
 
     final accessSnap = await firestore
@@ -69,26 +100,32 @@ class _ActivityAuditLogScreenState
         .take(10)
         .toList();
 
-    if (propIds.isEmpty) {
+    if (propIds.isNotEmpty) {
+      final propSnap = await firestore
+          .collection('activityLogs')
+          .where('propertyId', whereIn: propIds)
+          .limit(60)
+          .get();
+      for (final doc in propSnap.docs) {
+        docsById[doc.id] = doc;
+      }
+    }
+
+    if (docsById.isEmpty) {
       return const <QueryDocumentSnapshot>[];
     }
 
-    final snap = await firestore
-        .collection('activityLogs')
-        .where('propertyId', whereIn: propIds)
-        .limit(60)
-        .get();
-    return _sortByDateDesc(snap.docs);
+    return _sortByDateDesc(docsById.values.toList());
   }
 
   HomeDocList _sortByDateDesc(HomeDocList docs) {
     final sorted = [...docs];
     sorted.sort((a, b) {
       final aTime =
-          (homeAsMap(a.data())['createdAt'] as Timestamp?)?.toDate() ??
+          _parseCreatedAt(homeAsMap(a.data())['createdAt']) ??
           DateTime.fromMillisecondsSinceEpoch(0);
       final bTime =
-          (homeAsMap(b.data())['createdAt'] as Timestamp?)?.toDate() ??
+          _parseCreatedAt(homeAsMap(b.data())['createdAt']) ??
           DateTime.fromMillisecondsSinceEpoch(0);
       return bTime.compareTo(aTime);
     });
@@ -96,8 +133,8 @@ class _ActivityAuditLogScreenState
   }
 
   bool _matchesFilter(HomeJsonMap d) {
-    final role = (d['actorRole'] ?? '').toString().toLowerCase();
-    final cat = (d['category'] ?? '').toString().toLowerCase();
+    final role = (d['actorRole'] ?? '').toString().trim().toLowerCase();
+    final cat = (d['category'] ?? '').toString().trim().toLowerCase();
 
     switch (_selectedFilter) {
       case 'manager':
@@ -140,7 +177,7 @@ class _ActivityAuditLogScreenState
           ),
         ),
         data: (profile) {
-          if (profile == null) {
+          if (profile == null || profile.uid.trim().isEmpty) {
             return const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
@@ -270,6 +307,11 @@ class _ActivityAuditLogScreenState
                         itemBuilder: (context, index) {
                           return _AuditLogCard(
                             data: homeAsMap(filteredDocs[index].data()),
+                            createdAt: _parseCreatedAt(
+                              homeAsMap(
+                                filteredDocs[index].data(),
+                              )['createdAt'],
+                            ),
                           );
                         },
                       ),
@@ -316,8 +358,9 @@ class _FilterChipItem extends StatelessWidget {
 
 class _AuditLogCard extends StatelessWidget {
   final HomeJsonMap data;
+  final DateTime? createdAt;
 
-  const _AuditLogCard({required this.data});
+  const _AuditLogCard({required this.data, this.createdAt});
 
   @override
   Widget build(BuildContext context) {
@@ -326,9 +369,14 @@ class _AuditLogCard extends StatelessWidget {
     final details = (data['details'] ?? '').toString();
     final propertyName = (data['propertyName'] ?? 'Building').toString();
     final actorName = (data['actorName'] ?? 'User').toString();
-    final actorRole = (data['actorRole'] ?? 'owner').toString().toLowerCase();
-    final category = (data['category'] ?? 'general').toString().toLowerCase();
-    final createdAt = (data['createdAt'] as Timestamp?)?.toDate();
+    final actorRole = (data['actorRole'] ?? 'owner')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final category = (data['category'] ?? 'general')
+        .toString()
+        .trim()
+        .toLowerCase();
 
     final (roleLabel, roleColor) = switch (actorRole) {
       'manager' => ('MANAGER', Colors.deepPurple),
@@ -433,7 +481,7 @@ class _AuditLogCard extends StatelessWidget {
                 ),
               ),
               Text(
-                createdAt != null ? _formatDateTime(createdAt) : 'Just now',
+                createdAt != null ? _formatDateTime(createdAt!) : 'Just now',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),

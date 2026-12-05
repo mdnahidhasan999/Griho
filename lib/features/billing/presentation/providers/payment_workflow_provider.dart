@@ -22,7 +22,7 @@ final tenantPaymentTransactionsProvider = StreamProvider<PaymentQuerySnapshot>((
   if (FirebaseAuth.instance.currentUser == null) {
     return const Stream.empty();
   }
-  return ref.watch(paymentWorkflowDataSourceProvider).watchTenantPayments();
+  return ref.read(paymentWorkflowDataSourceProvider).watchTenantPayments();
 });
 
 final ownerPaymentTransactionsProvider =
@@ -31,14 +31,15 @@ final ownerPaymentTransactionsProvider =
       ({String ownerId, bool pendingOnly})
     >((ref, params) {
       ref.watch(authStateProvider);
+      final normalizedOwnerId = params.ownerId.trim();
       if (FirebaseAuth.instance.currentUser == null ||
-          params.ownerId.trim().isEmpty) {
+          normalizedOwnerId.isEmpty) {
         return const Stream.empty();
       }
       return ref
-          .watch(paymentWorkflowDataSourceProvider)
+          .read(paymentWorkflowDataSourceProvider)
           .watchOwnerPayments(
-            ownerId: params.ownerId,
+            ownerId: normalizedOwnerId,
             pendingOnly: params.pendingOnly,
           );
     });

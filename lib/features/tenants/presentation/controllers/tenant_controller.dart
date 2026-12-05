@@ -87,11 +87,11 @@ class TenantController extends Notifier<AsyncValue<Tenant?>> {
     return const AsyncData(null);
   }
 
-  Future<Tenant?> createTenant(CreateTenantRequest request) async {
+  Future<Tenant?> _runTenantMutation(Future<Tenant> Function() action) async {
     state = const AsyncLoading();
 
     try {
-      final tenant = await _createTenant(request);
+      final tenant = await action();
       state = AsyncData(tenant);
       return tenant;
     } catch (error, stackTrace) {
@@ -100,49 +100,25 @@ class TenantController extends Notifier<AsyncValue<Tenant?>> {
     }
   }
 
-  Future<Tenant?> updateTenant(Tenant tenant) async {
-    state = const AsyncLoading();
+  Future<Tenant?> createTenant(CreateTenantRequest request) {
+    return _runTenantMutation(() => _createTenant(request));
+  }
 
-    try {
-      final updatedTenant = await _updateTenant(tenant);
-      state = AsyncData(updatedTenant);
-      return updatedTenant;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return null;
-    }
+  Future<Tenant?> updateTenant(Tenant tenant) {
+    return _runTenantMutation(() => _updateTenant(tenant));
   }
 
   Future<Tenant?> linkTenantAccount({
     required String tenantId,
     required String userId,
-  }) async {
-    state = const AsyncLoading();
-
-    try {
-      final linkedTenant = await _linkTenantAccount(
-        tenantId: tenantId,
-        userId: userId,
-      );
-      state = AsyncData(linkedTenant);
-      return linkedTenant;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return null;
-    }
+  }) {
+    return _runTenantMutation(
+      () => _linkTenantAccount(tenantId: tenantId, userId: userId),
+    );
   }
 
-  Future<Tenant?> endTenancy(String tenantId) async {
-    state = const AsyncLoading();
-
-    try {
-      final endedTenant = await _endTenancy(tenantId);
-      state = AsyncData(endedTenant);
-      return endedTenant;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return null;
-    }
+  Future<Tenant?> endTenancy(String tenantId) {
+    return _runTenantMutation(() => _endTenancy(tenantId));
   }
 
   Future<Tenant?> startNewTenancy({
@@ -150,22 +126,15 @@ class TenantController extends Notifier<AsyncValue<Tenant?>> {
     required String propertyId,
     required String unitId,
     required double amount,
-  }) async {
-    state = const AsyncLoading();
-
-    try {
-      final startedTenant = await _startNewTenancy(
+  }) {
+    return _runTenantMutation(
+      () => _startNewTenancy(
         tenantId: tenantId,
         propertyId: propertyId,
         unitId: unitId,
         amount: amount,
-      );
-      state = AsyncData(startedTenant);
-      return startedTenant;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      return null;
-    }
+      ),
+    );
   }
 
   Future<bool> deleteTenant(String tenantId) async {

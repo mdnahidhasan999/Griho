@@ -6,6 +6,11 @@ class CancelTenantInvitation {
   const CancelTenantInvitation({required this._repository});
 
   Future<void> call(String invitationId) {
-    return _repository.cancelInvitation(invitationId);
+    final normalizedId = invitationId.trim();
+    if (normalizedId.isEmpty) {
+      throw ArgumentError('Invitation ID cannot be empty.');
+    }
+
+    return _repository.cancelInvitation(normalizedId);
   }
 }

@@ -6,6 +6,11 @@ class ExpireTenantInvitation {
   const ExpireTenantInvitation({required this._repository});
 
   Future<void> call(String invitationId) {
-    return _repository.expireInvitation(invitationId);
+    final normalizedId = invitationId.trim();
+    if (normalizedId.isEmpty) {
+      throw ArgumentError('Invitation ID cannot be empty.');
+    }
+
+    return _repository.expireInvitation(normalizedId);
   }
 }

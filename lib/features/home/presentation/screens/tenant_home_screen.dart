@@ -105,10 +105,11 @@ class _TenantHomeScreenState extends ConsumerState<TenantHomeScreen> {
   }
 
   void _copyId(String publicId) {
-    if (publicId.isEmpty) {
+    final trimmed = publicId.trim();
+    if (trimmed.isEmpty) {
       return;
     }
-    Clipboard.setData(ClipboardData(text: publicId));
+    Clipboard.setData(ClipboardData(text: trimmed));
     GrihoFeedback.showSuccess(context, 'Griho ID copied to clipboard.');
   }
 
@@ -342,12 +343,16 @@ class _ReportIssueSheetState extends State<_ReportIssueSheet> {
   }
 
   Future<void> _submit() async {
+    if (_saving) {
+      return;
+    }
+
     final d = widget.dashboard;
     final tenant = d.tenant;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final uid = FirebaseAuth.instance.currentUser?.uid.trim() ?? '';
     final title = _titleCtrl.text.trim();
 
-    if (tenant == null || uid == null) {
+    if (tenant == null || uid.isEmpty) {
       return;
     }
     if (title.isEmpty) {
@@ -358,8 +363,8 @@ class _ReportIssueSheetState extends State<_ReportIssueSheet> {
     setState(() => _saving = true);
     try {
       await FirebaseFirestore.instance.collection('maintenanceRequests').add({
-        'ownerId': tenant.ownerId,
-        'propertyId': tenant.propertyId,
+        'ownerId': tenant.ownerId.trim(),
+        'propertyId': tenant.propertyId.trim(),
         'propertyName': d.currentPropertyName ?? '',
         'unitName': d.currentUnitDisplayName ?? 'Unit',
         'tenantUserId': uid,
@@ -468,8 +473,28 @@ class _ReportIssueSheetState extends State<_ReportIssueSheet> {
 // MY REQUESTS (ONE-TIME BOUNDED READ)
 // ============================================================================
 
-class _MyRequestsSheet extends StatelessWidget {
+class _MyRequestsSheet extends StatefulWidget {
   const _MyRequestsSheet();
+
+  @override
+  State<_MyRequestsSheet> createState() => _MyRequestsSheetState();
+}
+
+class _MyRequestsSheetState extends State<_MyRequestsSheet> {
+  Future<TypedQuerySnapshot>? _requestsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    final uid = FirebaseAuth.instance.currentUser?.uid.trim() ?? '';
+    if (uid.isNotEmpty) {
+      _requestsFuture = FirebaseFirestore.instance
+          .collection('maintenanceRequests')
+          .where('tenantUserId', isEqualTo: uid)
+          .limit(40)
+          .get();
+    }
+  }
 
   Color _color(String s) {
     switch (s) {
@@ -490,19 +515,13 @@ class _MyRequestsSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-
     return SafeArea(
       child: SizedBox(
         height: MediaQuery.of(context).size.height * 0.6,
-        child: uid == null
+        child: _requestsFuture == null
             ? const Center(child: Text('Please sign in again.'))
             : FutureBuilder<TypedQuerySnapshot>(
-                future: FirebaseFirestore.instance
-                    .collection('maintenanceRequests')
-                    .where('tenantUserId', isEqualTo: uid)
-                    .limit(40)
-                    .get(),
+                future: _requestsFuture,
                 builder: (context, snap) {
                   if (snap.hasError) {
                     return Center(child: Text('Unable to load: ${snap.error}'));
@@ -595,10 +614,42 @@ class _MyRequestsSheet extends StatelessWidget {
 // BUILDING NOTICES (ONE-TIME BOUNDED READ)
 // ============================================================================
 
-class _NoticesSheet extends StatelessWidget {
+class _NoticesSheet extends StatefulWidget {
   const _NoticesSheet({required this.propertyId});
 
   final String propertyId;
+
+  @override
+  State<_NoticesSheet> createState() => _NoticesSheetState();
+}
+
+class _NoticesSheetState extends State<_NoticesSheet> {
+  Future<TypedQuerySnapshot>? _noticesFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _initFuture();
+  }
+
+  @override
+  void didUpdateWidget(covariant _NoticesSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.propertyId.trim() != widget.propertyId.trim()) {
+      _initFuture();
+    }
+  }
+
+  void _initFuture() {
+    final pid = widget.propertyId.trim();
+    _noticesFuture = pid.isEmpty
+        ? null
+        : FirebaseFirestore.instance
+              .collection('buildingNotices')
+              .where('propertyId', isEqualTo: pid)
+              .limit(40)
+              .get();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -607,72 +658,78 @@ class _NoticesSheet extends StatelessWidget {
     return SafeArea(
       child: SizedBox(
         height: MediaQuery.of(context).size.height * 0.6,
-        child: FutureBuilder<TypedQuerySnapshot>(
-          future: FirebaseFirestore.instance
-              .collection('buildingNotices')
-              .where('propertyId', isEqualTo: propertyId)
-              .limit(40)
-              .get(),
-          builder: (context, snap) {
-            if (snap.hasError) {
-              return Center(child: Text('Unable to load: ${snap.error}'));
-            }
-            if (!snap.hasData) {
-              return const GrihoLoadingView(message: 'Loading notices...');
-            }
-            final docs = [...snap.data!.docs];
-            docs.sort((a, b) {
-              final at = a.data()['createdAt'];
-              final bt = b.data()['createdAt'];
-              final am = at is Timestamp ? at.millisecondsSinceEpoch : 0;
-              final bm = bt is Timestamp ? bt.millisecondsSinceEpoch : 0;
-              return bm.compareTo(am);
-            });
+        child: _noticesFuture == null
+            ? const Center(child: Text('No building assigned.'))
+            : FutureBuilder<TypedQuerySnapshot>(
+                future: _noticesFuture,
+                builder: (context, snap) {
+                  if (snap.hasError) {
+                    return Center(child: Text('Unable to load: ${snap.error}'));
+                  }
+                  if (!snap.hasData) {
+                    return const GrihoLoadingView(
+                      message: 'Loading notices...',
+                    );
+                  }
+                  final docs = [...snap.data!.docs];
+                  docs.sort((a, b) {
+                    final at = a.data()['createdAt'];
+                    final bt = b.data()['createdAt'];
+                    final am = at is Timestamp ? at.millisecondsSinceEpoch : 0;
+                    final bm = bt is Timestamp ? bt.millisecondsSinceEpoch : 0;
+                    return bm.compareTo(am);
+                  });
 
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-              children: [
-                const Text(
-                  'Building notices',
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
-                ),
-                const SizedBox(height: 12),
-                if (docs.isEmpty)
-                  const GrihoStatusState(
-                    icon: Iconsax.notification_bing,
-                    title: 'No notices right now',
-                    subtitle: 'Announcements from your building appear here.',
-                  ),
-                for (final doc in docs)
-                  Builder(
-                    builder: (context) {
-                      final d = doc.data();
-                      final p = (d['priority'] ?? '').toString();
-                      final urgent = p == 'high' || p == 'urgent';
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        child: ListTile(
-                          leading: Icon(
-                            urgent
-                                ? Iconsax.warning_2
-                                : Iconsax.notification_bing,
-                            color: urgent
-                                ? GrihoColors.error
-                                : theme.colorScheme.primary,
-                          ),
-                          title: Text(
-                            (d['title'] ?? '').toString(),
-                            style: const TextStyle(fontWeight: FontWeight.w800),
-                          ),
-                          subtitle: Text((d['message'] ?? '').toString()),
+                  return ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                    children: [
+                      const Text(
+                        'Building notices',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 18,
                         ),
-                      );
-                    },
-                  ),
-              ],
-            );
-          },
-        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (docs.isEmpty)
+                        const GrihoStatusState(
+                          icon: Iconsax.notification_bing,
+                          title: 'No notices right now',
+                          subtitle:
+                              'Announcements from your building appear here.',
+                        ),
+                      for (final doc in docs)
+                        Builder(
+                          builder: (context) {
+                            final d = doc.data();
+                            final p = (d['priority'] ?? '').toString();
+                            final urgent = p == 'high' || p == 'urgent';
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              child: ListTile(
+                                leading: Icon(
+                                  urgent
+                                      ? Iconsax.warning_2
+                                      : Iconsax.notification_bing,
+                                  color: urgent
+                                      ? GrihoColors.error
+                                      : theme.colorScheme.primary,
+                                ),
+                                title: Text(
+                                  (d['title'] ?? '').toString(),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                subtitle: Text((d['message'] ?? '').toString()),
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  );
+                },
+              ),
       ),
     );
   }
@@ -1367,10 +1424,14 @@ String _formatAmount(num? amount) {
   if (amount == null) {
     return '0.00';
   }
-  if (amount == amount.roundToDouble()) {
-    return amount.toStringAsFixed(0);
+  final val = amount.toDouble();
+  if (!val.isFinite) {
+    return '0.00';
   }
-  return amount.toStringAsFixed(2);
+  if (val == val.roundToDouble()) {
+    return val.toStringAsFixed(0);
+  }
+  return val.toStringAsFixed(2);
 }
 
 String _relativeDate(DateTime date) {

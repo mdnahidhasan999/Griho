@@ -28,8 +28,13 @@ final _managedPropertyPaymentsProvider =
       }
       final ids = propertyIdsKey
           .split(',')
-          .where((id) => id.trim().isNotEmpty)
+          .map((id) => id.trim())
+          .where((id) => id.isNotEmpty)
+          .toSet()
           .toList();
+      if (ids.isEmpty) {
+        return const Stream.empty();
+      }
       return ref
           .watch(paymentWorkflowDataSourceProvider)
           .watchManagedPropertyPayments(propertyIds: ids);
@@ -502,7 +507,20 @@ class _OwnerPaymentManagementScreenState
     }
   }
 
+  bool _isValidNetworkUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    return uri != null &&
+        uri.hasScheme &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty;
+  }
+
   void _showProofPreview(String imageUrl) {
+    if (!_isValidNetworkUrl(imageUrl)) {
+      GrihoFeedback.showError(context, 'Invalid payment screenshot URL.');
+      return;
+    }
+
     showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
@@ -523,7 +541,7 @@ class _OwnerPaymentManagementScreenState
             ),
             InteractiveViewer(
               child: Image.network(
-                imageUrl,
+                imageUrl.trim(),
                 fit: BoxFit.contain,
                 loadingBuilder: (_, child, progress) {
                   if (progress == null) {
@@ -553,56 +571,72 @@ class _OwnerPaymentManagementScreenState
 
     String? reason;
     if (!confirm) {
-      var draftReason = '';
+      final controller = TextEditingController();
       reason = await showDialog<String>(
         context: context,
         barrierDismissible: false,
         builder: (dialogContext) {
-          return AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
-            title: const Row(
-              children: [
-                Icon(Iconsax.close_circle, color: GrihoColors.error),
-                SizedBox(width: 8),
-                Text('Reject Payment Group'),
-              ],
-            ),
-            content: TextField(
-              autofocus: true,
-              maxLines: 3,
-              onChanged: (value) => draftReason = value,
-              decoration: const InputDecoration(
-                labelText: 'Reason for rejection *',
-                hintText: 'e.g. Transaction ID could not be verified',
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  FocusScope.of(dialogContext).unfocus();
-                  Navigator.of(dialogContext).pop();
-                },
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: GrihoColors.error,
+          var showRequiredHint = false;
+          return StatefulBuilder(
+            builder: (context, setDialogState) {
+              return AlertDialog(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
                 ),
-                onPressed: () {
-                  final text = draftReason.trim();
-                  if (text.isNotEmpty) {
-                    FocusScope.of(dialogContext).unfocus();
-                    Navigator.of(dialogContext).pop(text);
-                  }
-                },
-                child: const Text('Reject All'),
-              ),
-            ],
+                title: const Row(
+                  children: [
+                    Icon(Iconsax.close_circle, color: GrihoColors.error),
+                    SizedBox(width: 8),
+                    Text('Reject Payment Group'),
+                  ],
+                ),
+                content: TextField(
+                  controller: controller,
+                  autofocus: true,
+                  maxLines: 3,
+                  onChanged: (_) {
+                    if (showRequiredHint) {
+                      setDialogState(() => showRequiredHint = false);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'Reason for rejection *',
+                    hintText: 'e.g. Transaction ID could not be verified',
+                    errorText: showRequiredHint
+                        ? 'Please enter a rejection reason.'
+                        : null,
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () {
+                      FocusScope.of(dialogContext).unfocus();
+                      Navigator.of(dialogContext).pop();
+                    },
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: GrihoColors.error,
+                    ),
+                    onPressed: () {
+                      final text = controller.text.trim();
+                      if (text.isEmpty) {
+                        setDialogState(() => showRequiredHint = true);
+                        return;
+                      }
+                      FocusScope.of(dialogContext).unfocus();
+                      Navigator.of(dialogContext).pop(text);
+                    },
+                    child: const Text('Reject All'),
+                  ),
+                ],
+              );
+            },
           );
         },
       );
+      controller.dispose();
 
       if (reason == null || reason.isEmpty) {
         return;
@@ -657,6 +691,7 @@ class _OwnerPaymentManagementScreenState
 
     try {
       final source = ref.read(paymentWorkflowDataSourceProvider);
+      var processedCount = 0;
 
       for (final doc in group.payments) {
         if (doc.data()['status'] != 'pending') {
@@ -667,26 +702,34 @@ class _OwnerPaymentManagementScreenState
         } else {
           await source.rejectPayment(paymentId: doc.id, reason: reason!);
         }
+        processedCount++;
       }
 
-      await AuditLoggerService.log(
-        ownerId: group.ownerId,
-        propertyId: group.propertyId,
-        propertyName: group.propertyName,
-        category: 'payment',
-        actionTitle: confirm
-            ? 'Payment Confirmed (৳${formatBillingAmount(group.totalAmount)})'
-            : 'Payment Rejected (৳${formatBillingAmount(group.totalAmount)})',
-        details: confirm
-            ? 'Confirmed ${group.payments.length} charge(s) from ${group.tenantName} (${group.unitName}) via ${group.method.toUpperCase()}.'
-            : 'Rejected payment from ${group.tenantName} (${group.unitName}). Reason: $reason',
-      );
+      if (processedCount > 0) {
+        await AuditLoggerService.log(
+          ownerId: group.ownerId,
+          propertyId: group.propertyId,
+          propertyName: group.propertyName,
+          category: 'payment',
+          actionTitle: confirm
+              ? 'Payment Confirmed (৳${formatBillingAmount(group.totalAmount)})'
+              : 'Payment Rejected (৳${formatBillingAmount(group.totalAmount)})',
+          details: confirm
+              ? 'Confirmed $processedCount charge(s) from ${group.tenantName} (${group.unitName}) via ${group.method.toUpperCase()}.'
+              : 'Rejected $processedCount charge(s) from ${group.tenantName} (${group.unitName}). Reason: $reason',
+        );
+      }
 
       if (!mounted) {
         return;
       }
 
-      if (confirm) {
+      if (processedCount == 0) {
+        GrihoFeedback.showInfo(
+          context,
+          'No pending charges remained in this payment group.',
+        );
+      } else if (confirm) {
         GrihoFeedback.showSuccess(
           context,
           'Payment group confirmed successfully.',
@@ -760,6 +803,14 @@ class _OwnerPaymentManagementScreenState
               ),
             ),
             data: (properties) {
+              for (final property in properties) {
+                final pid = property.id.trim();
+                final pname = property.name.trim();
+                if (pid.isNotEmpty && pname.isNotEmpty) {
+                  _propertyNames.putIfAbsent(pid, () => pname);
+                }
+              }
+
               final isOwnerDashboard = profile.defaultDashboard == 'owner';
               final sortedPropIds =
                   properties
@@ -774,7 +825,7 @@ class _OwnerPaymentManagementScreenState
               if (isOwnerDashboard) {
                 paymentsAsync = ref.watch(
                   ownerPaymentTransactionsProvider((
-                    ownerId: profile.uid,
+                    ownerId: profile.uid.trim(),
                     pendingOnly: false,
                   )),
                 );
@@ -1144,9 +1195,9 @@ class _OwnerPaymentManagementScreenState
                                                   label: 'Tenant Note',
                                                   value: group.note,
                                                 ),
-                                              if (group
-                                                  .proofUrl
-                                                  .isNotEmpty) ...[
+                                              if (_isValidNetworkUrl(
+                                                group.proofUrl,
+                                              )) ...[
                                                 const SizedBox(height: 8),
                                                 OutlinedButton.icon(
                                                   onPressed: () =>

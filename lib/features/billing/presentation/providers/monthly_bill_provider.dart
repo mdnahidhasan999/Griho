@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../rents/domain/entities/monthly_rent.dart';
@@ -5,6 +6,9 @@ import '../../data/datasources/monthly_bill_datasource.dart';
 import '../../data/repositories/monthly_bill_repository_impl.dart';
 import '../../domain/entities/monthly_bill.dart';
 import '../../domain/repositories/monthly_bill_repository.dart';
+
+DateTime _normalizeMonthStart(DateTime date) =>
+    DateTime(date.year, date.month, 1);
 
 final monthlyBillDataSourceProvider = Provider<MonthlyBillDataSource>((ref) {
   return MonthlyBillDataSource();
@@ -25,7 +29,7 @@ final monthlyBillByIdProvider = FutureProvider.family<MonthlyBill?, String>((
   billId,
 ) async {
   final repository = ref.read(monthlyBillRepositoryProvider);
-  return repository.getMonthlyBillById(billId: billId);
+  return repository.getMonthlyBillById(billId: billId.trim());
 });
 
 // ============================================================================
@@ -39,9 +43,9 @@ final monthlyBillsByUnitAndPeriodProvider =
     >((ref, params) async {
       final repository = ref.read(monthlyBillRepositoryProvider);
       return repository.getMonthlyBillsByUnitAndPeriod(
-        ownerId: params.ownerId,
-        unitId: params.unitId,
-        billingPeriodStart: params.billingPeriodStart,
+        ownerId: params.ownerId.trim(),
+        unitId: params.unitId.trim(),
+        billingPeriodStart: _normalizeMonthStart(params.billingPeriodStart),
       );
     });
 
@@ -56,8 +60,8 @@ final monthlyBillsByTenantAndPeriodProvider =
     >((ref, params) async {
       final repository = ref.read(monthlyBillRepositoryProvider);
       return repository.getMonthlyBillsByTenantAndPeriod(
-        tenantUserId: params.tenantUserId,
-        billingPeriodStart: params.billingPeriodStart,
+        tenantUserId: params.tenantUserId.trim(),
+        billingPeriodStart: _normalizeMonthStart(params.billingPeriodStart),
       );
     });
 
@@ -73,8 +77,8 @@ final monthlyRentsByTenantAndPeriodProvider =
       final repository = ref.read(monthlyBillRepositoryProvider);
 
       return repository.getMonthlyRentsByTenantAndPeriod(
-        tenantUserId: params.tenantUserId,
-        billingPeriodStart: params.billingPeriodStart,
+        tenantUserId: params.tenantUserId.trim(),
+        billingPeriodStart: _normalizeMonthStart(params.billingPeriodStart),
       );
     });
 
@@ -86,7 +90,7 @@ final tenantMonthlyBillHistoryProvider =
     FutureProvider.family<List<MonthlyBill>, String>((ref, tenantUserId) async {
       final repository = ref.read(monthlyBillRepositoryProvider);
       return repository.getMonthlyBillHistoryByTenantUserId(
-        tenantUserId: tenantUserId,
+        tenantUserId: tenantUserId.trim(),
       );
     });
 
@@ -101,9 +105,9 @@ final monthlyBillsByPropertyAndPeriodProvider =
     >((ref, params) async {
       final repository = ref.read(monthlyBillRepositoryProvider);
       return repository.getMonthlyBillsByPropertyAndPeriod(
-        ownerId: params.ownerId,
-        propertyId: params.propertyId,
-        billingPeriodStart: params.billingPeriodStart,
+        ownerId: params.ownerId.trim(),
+        propertyId: params.propertyId.trim(),
+        billingPeriodStart: _normalizeMonthStart(params.billingPeriodStart),
       );
     });
 
@@ -118,7 +122,7 @@ final propertyMonthlyBillHistoryProvider =
     >((ref, params) async {
       final repository = ref.read(monthlyBillRepositoryProvider);
       return repository.getMonthlyBillHistoryByPropertyId(
-        ownerId: params.ownerId,
-        propertyId: params.propertyId,
+        ownerId: params.ownerId.trim(),
+        propertyId: params.propertyId.trim(),
       );
     });

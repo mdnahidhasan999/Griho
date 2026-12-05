@@ -10,11 +10,11 @@ class SearchRegisteredTenant {
   // BY GRIHO ID
   // ============================================================
 
-  Future<TenantSearchResult?> byPublicId(String publicId) async {
+  Future<TenantSearchResult?> byPublicId(String publicId) {
     final normalizedPublicId = publicId.trim();
 
     if (normalizedPublicId.isEmpty) {
-      return null;
+      return Future<TenantSearchResult?>.value(null);
     }
 
     return _repository.searchRegisteredTenantByPublicId(normalizedPublicId);
@@ -24,11 +24,11 @@ class SearchRegisteredTenant {
   // BY PHONE
   // ============================================================
 
-  Future<TenantSearchResult?> byPhone(String phone) async {
+  Future<TenantSearchResult?> byPhone(String phone) {
     final normalizedPhone = phone.trim();
 
     if (normalizedPhone.isEmpty) {
-      return null;
+      return Future<TenantSearchResult?>.value(null);
     }
 
     return _repository.searchRegisteredTenantByPhone(normalizedPhone);

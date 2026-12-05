@@ -7,6 +7,11 @@ class GetInvitationByToken {
   const GetInvitationByToken({required this._repository});
 
   Future<TenantInvitation?> call(String token) {
-    return _repository.getInvitationByToken(token);
+    final normalizedToken = token.trim();
+    if (normalizedToken.isEmpty) {
+      throw ArgumentError('Invitation token cannot be empty.');
+    }
+
+    return _repository.getInvitationByToken(normalizedToken);
   }
 }

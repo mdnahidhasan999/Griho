@@ -16,14 +16,17 @@ class TenantAccessModel extends TenantAccess {
   });
 
   factory TenantAccessModel.fromEntity(TenantAccess access) {
+    final normalizedUserId = access.userId.trim();
+    final normalizedId = access.id.trim();
+
     return TenantAccessModel(
-      id: access.id,
-      userId: access.userId,
-      tenantId: access.tenantId,
-      ownerId: access.ownerId,
-      propertyId: access.propertyId,
-      unitId: access.unitId,
-      invitationId: access.invitationId,
+      id: normalizedId.isNotEmpty ? normalizedId : normalizedUserId,
+      userId: normalizedUserId,
+      tenantId: access.tenantId.trim(),
+      ownerId: access.ownerId.trim(),
+      propertyId: access.propertyId.trim(),
+      unitId: access.unitId.trim(),
+      invitationId: _normalizeOptionalString(access.invitationId),
       createdAt: access.createdAt,
       updatedAt: access.updatedAt,
     );
@@ -66,6 +69,14 @@ class TenantAccessModel extends TenantAccess {
     };
   }
 
+  static String? _normalizeOptionalString(String? value) {
+    if (value == null) {
+      return null;
+    }
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
   static String _readRequiredString(Map<String, dynamic> data, String field) {
     final value = data[field];
 
@@ -97,6 +108,10 @@ class TenantAccessModel extends TenantAccess {
 
     if (value is Timestamp) {
       return value.toDate();
+    }
+
+    if (value is DateTime) {
+      return value;
     }
 
     throw StateError('Tenant access field "$field" is missing or invalid.');

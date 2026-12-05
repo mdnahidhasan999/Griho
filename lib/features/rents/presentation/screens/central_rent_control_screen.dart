@@ -38,9 +38,13 @@ class _CentralRentControlScreenState
   Property? _selectedProperty;
   int? _selectedFloor;
   Unit? _selectedUnit;
-  DateTime _effectiveDate = DateTime.now();
+  DateTime _effectiveDate = _dateOnly(DateTime.now());
 
   bool _isSubmitting = false;
+
+  static DateTime _dateOnly(DateTime value) {
+    return DateTime(value.year, value.month, value.day);
+  }
 
   @override
   void dispose() {
@@ -60,7 +64,7 @@ class _CentralRentControlScreenState
     );
     if (picked != null && mounted) {
       setState(() {
-        _effectiveDate = DateTime(picked.year, picked.month, picked.day);
+        _effectiveDate = _dateOnly(picked);
       });
     }
   }
@@ -159,7 +163,7 @@ class _CentralRentControlScreenState
             ? 'Property-Wide Rent Adjusted'
             : 'Floor $effectiveFloor Rent Adjusted',
         details:
-            'Monthly rent $actionText by ৳${formatRentAmount(amount)} across ${updatedList.length} unit(s).',
+            'Monthly rent $actionText by ৳${formatRentAmount(amount)} across ${updatedList.length} unit(s) effective ${formatRentDate(_effectiveDate)}.',
       );
 
       if (!mounted) {
@@ -471,28 +475,32 @@ class _CentralRentControlScreenState
                         GrihoPrimaryButton(
                           label: 'Monthly Rent Invoices (Generate & View)',
                           icon: Iconsax.receipt_item,
-                          onPressed: () {
-                            context.push(
-                              RouteNames.unitMonthlyRent.replaceFirst(
-                                ':unitId',
-                                effectiveUnit.id,
-                              ),
-                            );
-                          },
+                          onPressed: _isSubmitting
+                              ? null
+                              : () {
+                                  context.push(
+                                    RouteNames.unitMonthlyRent.replaceFirst(
+                                      ':unitId',
+                                      effectiveUnit.id,
+                                    ),
+                                  );
+                                },
                         ),
                         const SizedBox(height: 12),
                         SizedBox(
                           width: double.infinity,
                           height: 48,
                           child: FilledButton.tonalIcon(
-                            onPressed: () {
-                              context.push(
-                                RouteNames.changeUnitRent.replaceFirst(
-                                  ':unitId',
-                                  effectiveUnit.id,
-                                ),
-                              );
-                            },
+                            onPressed: _isSubmitting
+                                ? null
+                                : () {
+                                    context.push(
+                                      RouteNames.changeUnitRent.replaceFirst(
+                                        ':unitId',
+                                        effectiveUnit.id,
+                                      ),
+                                    );
+                                  },
                             icon: const Icon(Iconsax.edit_2, size: 18),
                             label: const Text(
                               'Update Unit Monthly Rent Rate',
@@ -504,14 +512,16 @@ class _CentralRentControlScreenState
                         GrihoSecondaryButton(
                           label: 'View Rate Adjustment History',
                           icon: Iconsax.clock,
-                          onPressed: () {
-                            context.push(
-                              RouteNames.unitRentRateHistory.replaceFirst(
-                                ':unitId',
-                                effectiveUnit.id,
-                              ),
-                            );
-                          },
+                          onPressed: _isSubmitting
+                              ? null
+                              : () {
+                                  context.push(
+                                    RouteNames.unitRentRateHistory.replaceFirst(
+                                      ':unitId',
+                                      effectiveUnit.id,
+                                    ),
+                                  );
+                                },
                         ),
                       ],
                     ),

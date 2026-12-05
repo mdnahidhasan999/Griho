@@ -13,5 +13,5 @@ final tenantUserByPhoneProvider = FutureProvider.family<AppUser?, String>((
     return null;
   }
 
-  return ref.read(userByPhoneProvider(normalizedPhone).future);
+  return ref.watch(userByPhoneProvider(normalizedPhone).future);
 });

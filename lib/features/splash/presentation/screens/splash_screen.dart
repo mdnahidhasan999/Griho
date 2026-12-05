@@ -23,6 +23,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   late final Animation<double> _scaleAnimation;
 
   bool _isChecking = false;
+  bool _hasNavigated = false;
 
   @override
   void initState() {
@@ -56,30 +57,32 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   }
 
   Future<void> _checkAuthentication() async {
-    if (_isChecking) {
+    if (_isChecking || _hasNavigated) {
       return;
     }
 
     _isChecking = true;
 
     try {
-      final results = await Future.wait([
+      final results = await Future.wait<dynamic>([
         _resolveUserDestination(),
         Future<void>.delayed(const Duration(milliseconds: 350)),
       ]);
 
       final targetRoute = results.first as String;
 
-      if (!mounted) {
+      if (!mounted || _hasNavigated) {
         return;
       }
 
+      _hasNavigated = true;
       context.go(targetRoute);
     } catch (_) {
-      if (!mounted) {
+      if (!mounted || _hasNavigated) {
         return;
       }
 
+      _hasNavigated = true;
       context.go(RouteNames.login);
     } finally {
       _isChecking = false;

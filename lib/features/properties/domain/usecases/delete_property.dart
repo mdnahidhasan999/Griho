@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import '../repositories/property_repository.dart';
 
 class DeleteProperty {
@@ -6,6 +7,12 @@ class DeleteProperty {
   const DeleteProperty({required this._repository});
 
   Future<void> call(String propertyId) async {
-    await _repository.deleteProperty(propertyId);
+    final normalizedPropertyId = propertyId.trim();
+
+    if (normalizedPropertyId.isEmpty) {
+      throw ArgumentError('Property ID cannot be empty.');
+    }
+
+    await _repository.deleteProperty(normalizedPropertyId);
   }
 }

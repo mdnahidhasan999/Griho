@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -16,27 +17,29 @@ class AuthFlowController {
 
   Future<AuthFlowResult> resolve() async {
     final firebaseUser = FirebaseAuth.instance.currentUser;
+    final uid = firebaseUser?.uid.trim() ?? '';
 
-    if (firebaseUser == null) {
+    if (firebaseUser == null || uid.isEmpty) {
       return const AuthFlowResult.unauthenticated();
     }
 
-    // Reuse cached profile if already loaded for this UID to avoid extra Firestore read.
-    final cachedProfile = ref.read(currentUserProfileProvider).value;
-    final profile =
-        (cachedProfile != null && cachedProfile.uid == firebaseUser.uid)
-        ? cachedProfile
-        : await ref
-              .read(userProfileRepositoryProvider)
-              .getUserByUid(firebaseUser.uid);
+    try {
+      // Reuse cached profile if already loaded for this UID to avoid extra Firestore read.
+      final cachedProfile = ref.read(currentUserProfileProvider).value;
+      final profile = (cachedProfile != null && cachedProfile.uid.trim() == uid)
+          ? cachedProfile
+          : await ref.read(userProfileRepositoryProvider).getUserByUid(uid);
 
-    if (profile == null) {
-      return const AuthFlowResult.newUser();
+      if (profile == null) {
+        return const AuthFlowResult.newUser();
+      }
+
+      final destination = AuthRoleResolver.resolve(profile);
+
+      return AuthFlowResult.existingUser(profile, destination);
+    } catch (_) {
+      return const AuthFlowResult.unauthenticated();
     }
-
-    final destination = AuthRoleResolver.resolve(profile);
-
-    return AuthFlowResult.existingUser(profile, destination);
   }
 }
 

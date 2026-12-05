@@ -26,16 +26,26 @@ class TenantModel extends Tenant {
   // ==========================================================================
 
   factory TenantModel.fromEntity(Tenant tenant) {
+    final normalizedEmail = tenant.email?.trim();
+    final normalizedNid = tenant.nidNumber?.trim();
+    final normalizedUserId = tenant.userId?.trim();
+
     return TenantModel(
-      id: tenant.id,
-      ownerId: tenant.ownerId,
-      userId: tenant.userId,
-      propertyId: tenant.propertyId,
-      unitId: tenant.unitId,
-      name: tenant.name,
-      phone: tenant.phone,
-      email: tenant.email,
-      nidNumber: tenant.nidNumber,
+      id: tenant.id.trim(),
+      ownerId: tenant.ownerId.trim(),
+      userId: (normalizedUserId == null || normalizedUserId.isEmpty)
+          ? null
+          : normalizedUserId,
+      propertyId: tenant.propertyId.trim(),
+      unitId: tenant.unitId.trim(),
+      name: tenant.name.trim(),
+      phone: tenant.phone.trim(),
+      email: (normalizedEmail == null || normalizedEmail.isEmpty)
+          ? null
+          : normalizedEmail.toLowerCase(),
+      nidNumber: (normalizedNid == null || normalizedNid.isEmpty)
+          ? null
+          : normalizedNid,
       status: tenant.status,
       accountStatus: tenant.accountStatus,
       confirmationStatus: tenant.confirmationStatus,
@@ -60,33 +70,19 @@ class TenantModel extends Tenant {
 
     return TenantModel(
       id: document.id,
-
       ownerId: _readRequiredString(data, 'ownerId'),
-
       userId: _readOptionalString(data, 'userId'),
-
       propertyId: _readRequiredString(data, 'propertyId'),
-
       unitId: _readRequiredString(data, 'unitId'),
-
       name: _readRequiredString(data, 'name'),
-
       phone: _readRequiredString(data, 'phone'),
-
-      email: _readOptionalString(data, 'email'),
-
+      email: _readOptionalString(data, 'email')?.toLowerCase(),
       nidNumber: _readOptionalString(data, 'nidNumber'),
-
       status: _readTenantStatus(data),
-
       accountStatus: _readAccountStatus(data),
-
       confirmationStatus: _readConfirmationStatus(data),
-
       tenancyStartedAt: _readOptionalDateTime(data, 'tenancyStartedAt'),
-
       createdAt: _readDateTime(data, 'createdAt'),
-
       updatedAt: _readDateTime(data, 'updatedAt'),
     );
   }
@@ -124,8 +120,9 @@ class TenantModel extends Tenant {
     final value = data['status'];
 
     if (value is String) {
+      final normalized = value.trim().toLowerCase();
       return TenantStatus.values.firstWhere(
-        (status) => status.name == value,
+        (status) => status.name.toLowerCase() == normalized,
         orElse: () => TenantStatus.active,
       );
     }
@@ -141,8 +138,9 @@ class TenantModel extends Tenant {
     final value = data['accountStatus'];
 
     if (value is String) {
+      final normalized = value.trim().toLowerCase();
       final parsed = TenantAccountStatus.values.where(
-        (status) => status.name == value,
+        (status) => status.name.toLowerCase() == normalized,
       );
 
       if (parsed.isNotEmpty) {
@@ -179,8 +177,9 @@ class TenantModel extends Tenant {
     final value = data['confirmationStatus'];
 
     if (value is String) {
+      final normalized = value.trim().toLowerCase();
       final parsed = TenantConfirmationStatus.values.where(
-        (status) => status.name == value,
+        (status) => status.name.toLowerCase() == normalized,
       );
 
       if (parsed.isNotEmpty) {

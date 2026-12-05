@@ -15,21 +15,27 @@ final generateMonthlyChargesControllerProvider =
 
 class GenerateMonthlyChargesController
     extends Notifier<AsyncValue<GenerateMonthlyChargesResult?>> {
-  /// Keeps track of `{ownerId}_{propertyId}_{YYYY-MM}` so we never
-  /// re-read or re-check Firebase when switching tabs or re-opening screens.
+  /// Keeps track of `{ownerId}_{propertyId}_{YYYY-MM}` so we do not
+  /// re-check Firebase unnecessarily when switching tabs or re-opening screens.
   final Set<String> _syncedPropertyMonthKeys = <String>{};
 
   @override
-  AsyncValue<GenerateMonthlyChargesResult?> build() =>
-      const AsyncValue.data(null);
+  AsyncValue<GenerateMonthlyChargesResult?> build() {
+    _syncedPropertyMonthKeys.clear();
+    return const AsyncValue.data(null);
+  }
+
+  DateTime _normalizeMonthStart(DateTime date) =>
+      DateTime(date.year, date.month, 1);
 
   String _buildCycleKey({
     required String ownerId,
     required String propertyId,
     required DateTime billingPeriodStart,
   }) {
-    final monthStr = billingPeriodStart.month.toString().padLeft(2, '0');
-    return '${ownerId.trim()}_${propertyId.trim()}_${billingPeriodStart.year}-$monthStr';
+    final normalizedStart = _normalizeMonthStart(billingPeriodStart);
+    final monthStr = normalizedStart.month.toString().padLeft(2, '0');
+    return '${ownerId.trim()}_${propertyId.trim()}_${normalizedStart.year}-$monthStr';
   }
 
   bool isPropertySyncedForMonth({
@@ -71,7 +77,18 @@ class GenerateMonthlyChargesController
     final uniqueTargets = <TenancyBillingTarget>[];
 
     for (final target in targets) {
-      final key = '${target.unitId.trim()}_${target.tenantId.trim()}';
+      final key = [
+        target.unitId.trim(),
+        target.tenantId.trim(),
+        target.tenancyStart.year,
+        target.tenancyStart.month,
+        target.tenancyStart.day,
+        target.tenancyEnd.year,
+        target.tenancyEnd.month,
+        target.tenancyEnd.day,
+        target.tenancyHistoryId?.trim() ?? '',
+      ].join('_');
+
       if (seen.add(key)) {
         uniqueTargets.add(target);
       }
@@ -92,6 +109,10 @@ class GenerateMonthlyChargesController
   }) async {
     state = const AsyncValue.loading();
 
+    final normalizedOwnerId = ownerId.trim();
+    final normalizedPropertyId = propertyId.trim();
+    final normalizedPeriodStart = _normalizeMonthStart(billingPeriodStart);
+
     try {
       final cleanTargets = _deduplicateTargets(tenancyTargets);
       final generateMonthlyCharges = ref.read(generateMonthlyChargesProvider);
@@ -107,10 +128,14 @@ class GenerateMonthlyChargesController
         onlyBillValueType: onlyBillValueType,
       );
 
+      if (!ref.mounted) {
+        return result;
+      }
+
       final cycleKey = _buildCycleKey(
-        ownerId: ownerId,
-        propertyId: propertyId,
-        billingPeriodStart: billingPeriodStart,
+        ownerId: normalizedOwnerId,
+        propertyId: normalizedPropertyId,
+        billingPeriodStart: normalizedPeriodStart,
       );
       _syncedPropertyMonthKeys.add(cycleKey);
 
@@ -120,27 +145,32 @@ class GenerateMonthlyChargesController
           result.generatedBills.isNotEmpty) {
         ref.invalidate(
           propertyMonthlyBillHistoryProvider((
-            ownerId: ownerId,
-            propertyId: propertyId,
+            ownerId: normalizedOwnerId,
+            propertyId: normalizedPropertyId,
           )),
         );
         ref.invalidate(
           monthlyBillsByPropertyAndPeriodProvider((
-            ownerId: ownerId,
-            propertyId: propertyId,
-            billingPeriodStart: billingPeriodStart,
+            ownerId: normalizedOwnerId,
+            propertyId: normalizedPropertyId,
+            billingPeriodStart: normalizedPeriodStart,
           )),
         );
       }
 
       return result;
     } catch (error, stackTrace) {
-      state = AsyncValue.error(error, stackTrace);
+      if (ref.mounted) {
+        state = AsyncValue.error(error, stackTrace);
+      }
       rethrow;
     }
   }
 
   void reset() {
+    if (!ref.mounted) {
+      return;
+    }
     state = const AsyncValue.data(null);
   }
 }

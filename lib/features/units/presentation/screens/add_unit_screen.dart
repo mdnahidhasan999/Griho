@@ -37,6 +37,19 @@ class _AddUnitScreenState extends ConsumerState<AddUnitScreen> {
     super.dispose();
   }
 
+  List<int> _buildFloors() {
+    final maxFloors = widget.numberOfFloors < 1 ? 1 : widget.numberOfFloors;
+    return [for (var f = 1; f <= maxFloors; f++) f];
+  }
+
+  int _resolveActiveFloor(List<int> floors) {
+    final current = _selectedFloor;
+    if (current != null && floors.contains(current)) {
+      return current;
+    }
+    return floors.first;
+  }
+
   Future<void> _createUnit() async {
     FocusScope.of(context).unfocus();
     if (ref.read(unitControllerProvider).isLoading) {
@@ -46,17 +59,19 @@ class _AddUnitScreenState extends ConsumerState<AddUnitScreen> {
       return;
     }
 
-    final floor = _selectedFloor;
-    if (floor == null) {
-      GrihoFeedback.showError(context, 'Please select a valid floor level.');
-      return;
-    }
-
+    final floors = _buildFloors();
+    final floor = _resolveActiveFloor(floors);
+    final propertyId = widget.propertyId.trim();
     final unitNumber = _unitNumberController.text.trim();
     final name = _nameController.text.trim();
 
+    if (propertyId.isEmpty) {
+      GrihoFeedback.showError(context, 'Invalid property reference.');
+      return;
+    }
+
     final request = CreateUnitRequest(
-      propertyId: widget.propertyId,
+      propertyId: propertyId,
       floorNumber: floor,
       unitNumber: unitNumber,
       name: name.isEmpty ? null : name,
@@ -89,12 +104,9 @@ class _AddUnitScreenState extends ConsumerState<AddUnitScreen> {
     final isLoading = ref.watch(
       unitControllerProvider.select((s) => s.isLoading),
     );
-    final maxFloors = widget.numberOfFloors < 1 ? 1 : widget.numberOfFloors;
-    final floors = [for (var f = 1; f <= maxFloors; f++) f];
-    final activeFloor =
-        (_selectedFloor != null && floors.contains(_selectedFloor))
-        ? _selectedFloor
-        : floors.first;
+    final floors = _buildFloors();
+    final maxFloors = floors.length;
+    final activeFloor = _resolveActiveFloor(floors);
 
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
@@ -169,7 +181,9 @@ class _AddUnitScreenState extends ConsumerState<AddUnitScreen> {
                       value: activeFloor,
                       enabled: !isLoading,
                       itemTitle: formatUnitFloorLabel,
-                      onChanged: (val) => setState(() => _selectedFloor = val),
+                      onChanged: (val) {
+                        setState(() => _selectedFloor = val);
+                      },
                       validator: (val) =>
                           val == null ? 'Please select a floor level.' : null,
                     ),
@@ -211,7 +225,7 @@ class _AddUnitScreenState extends ConsumerState<AddUnitScreen> {
                   label: isLoading ? 'Creating Unit...' : 'Create Unit',
                   icon: Iconsax.building_4,
                   isLoading: isLoading,
-                  onPressed: _createUnit,
+                  onPressed: isLoading ? null : _createUnit,
                 ),
               ],
             ),

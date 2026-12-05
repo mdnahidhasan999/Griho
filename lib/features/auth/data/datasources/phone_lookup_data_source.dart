@@ -1,4 +1,9 @@
+// noinspection SpellCheckingInspection
 import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../../../../core/utils/phone_number_utils.dart';
+
+typedef _JsonMap = Map<String, dynamic>;
 
 class PhoneLookupDataSource {
   final FirebaseFirestore _firestore;
@@ -8,7 +13,7 @@ class PhoneLookupDataSource {
 
   static const String _collectionName = 'phone_lookups';
 
-  CollectionReference<Map<String, dynamic>> get _phoneLookups {
+  CollectionReference<_JsonMap> get _phoneLookups {
     return _firestore.collection(_collectionName);
   }
 
@@ -16,10 +21,9 @@ class PhoneLookupDataSource {
   // GET USER DATA BY PHONE
   // ============================================================
 
-  Future<Map<String, dynamic>?> getUserByPhone(String phoneNumber) async {
-    final normalizedPhone = phoneNumber.trim();
-
-    if (normalizedPhone.isEmpty) {
+  Future<_JsonMap?> getUserByPhone(String phoneNumber) async {
+    final normalizedPhone = PhoneNumberUtils.tryNormalize(phoneNumber);
+    if (normalizedPhone == null) {
       return null;
     }
 
@@ -44,25 +48,30 @@ class PhoneLookupDataSource {
     String? email,
     String? nidNumber,
   }) async {
-    final normalizedPhone = phoneNumber.trim();
+    final normalizedPhone = PhoneNumberUtils.normalizeAndValidate(phoneNumber);
+    final normalizedUid = uid.trim();
+    final normalizedPublicId = publicId.trim().toUpperCase();
+    final normalizedName = name.trim();
+    final normalizedEmail = email?.trim().toLowerCase();
+    final normalizedNid = nidNumber?.trim();
 
-    if (normalizedPhone.isEmpty) {
-      throw ArgumentError('Phone number cannot be empty.');
-    }
-
-    if (uid.trim().isEmpty) {
+    if (normalizedUid.isEmpty) {
       throw ArgumentError('User UID cannot be empty.');
     }
 
     await _phoneLookups.doc(normalizedPhone).set({
-      'uid': uid,
-      'publicId': publicId,
+      'uid': normalizedUid,
+      'publicId': normalizedPublicId,
       'phoneNumber': normalizedPhone,
-      'name': name,
-      'email': email,
-      'nidNumber': nidNumber,
+      'name': normalizedName,
+      'email': (normalizedEmail == null || normalizedEmail.isEmpty)
+          ? null
+          : normalizedEmail,
+      'nidNumber': (normalizedNid == null || normalizedNid.isEmpty)
+          ? null
+          : normalizedNid,
       'updatedAt': FieldValue.serverTimestamp(),
-    });
+    }, SetOptions(merge: true));
   }
 
   // ============================================================
@@ -70,9 +79,8 @@ class PhoneLookupDataSource {
   // ============================================================
 
   Future<void> deletePhoneLookup(String phoneNumber) async {
-    final normalizedPhone = phoneNumber.trim();
-
-    if (normalizedPhone.isEmpty) {
+    final normalizedPhone = PhoneNumberUtils.tryNormalize(phoneNumber);
+    if (normalizedPhone == null) {
       return;
     }
 

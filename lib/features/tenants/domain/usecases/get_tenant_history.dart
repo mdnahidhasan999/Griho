@@ -9,7 +9,7 @@ class GetTenantHistory {
   Future<List<TenancyHistory>> call({
     required String tenantId,
     required String ownerId,
-  }) async {
+  }) {
     final normalizedTenantId = tenantId.trim();
     final normalizedOwnerId = ownerId.trim();
 

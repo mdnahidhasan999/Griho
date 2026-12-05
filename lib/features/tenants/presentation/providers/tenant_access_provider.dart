@@ -9,7 +9,7 @@ final tenantAccessDataSourceProvider = Provider<TenantAccessDataSource>((ref) {
 });
 
 final tenantAccessRepositoryProvider = Provider<TenantAccessRepository>((ref) {
-  final dataSource = ref.read(tenantAccessDataSourceProvider);
+  final dataSource = ref.watch(tenantAccessDataSourceProvider);
 
   return TenantAccessRepositoryImpl(dataSource: dataSource);
 });

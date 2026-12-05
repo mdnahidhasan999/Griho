@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../domain/entities/app_user.dart';
@@ -28,58 +29,79 @@ class AppUserModel extends AppUser {
     if (raw == null) return null;
     if (raw is Timestamp) return raw.toDate();
     if (raw is DateTime) return raw;
+    if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
     if (raw is String && raw.trim().isNotEmpty) {
       return DateTime.tryParse(raw.trim());
     }
     return null;
   }
 
-  factory AppUserModel.fromJson(Map<String, dynamic> json) {
-    final rawRoles = json['availableRoles'];
+  static String? _parseOptionalString(dynamic raw) {
+    if (raw == null) return null;
+    final text = raw is String ? raw.trim() : raw.toString().trim();
+    return text.isEmpty ? null : text;
+  }
 
-    final roles = rawRoles is List
-        ? rawRoles.whereType<String>().toSet().toList()
-        : <String>[];
+  static List<String> _parseRoles(dynamic rawRoles) {
+    if (rawRoles is! List) return const <String>[];
+    return List.unmodifiable(
+      rawRoles
+          .whereType<String>()
+          .map((role) => role.trim().toLowerCase())
+          .where((role) => role.isNotEmpty)
+          .toSet()
+          .toList(),
+    );
+  }
+
+  factory AppUserModel.fromJson(Map<String, dynamic> json) {
+    final now = DateTime.now();
+    final createdAt = _parseOptionalDate(json['createdAt']) ?? now;
+    final updatedAt = _parseOptionalDate(json['updatedAt']) ?? createdAt;
 
     return AppUserModel(
-      uid: json['uid'] as String? ?? '',
-      publicId: json['publicId'] as String? ?? '',
-      name: json['name'] as String? ?? 'Unknown',
-      phoneNumber: json['phoneNumber'] as String?,
-      email: json['email'] as String?,
-      photoUrl: json['photoUrl'] as String?,
-      nidNumber: json['nidNumber'] as String?,
+      uid: _parseOptionalString(json['uid']) ?? '',
+      publicId: _parseOptionalString(json['publicId'])?.toUpperCase() ?? '',
+      name: _parseOptionalString(json['name']) ?? 'Unknown',
+      phoneNumber: _parseOptionalString(json['phoneNumber']),
+      email: _parseOptionalString(json['email'])?.toLowerCase(),
+      photoUrl: _parseOptionalString(json['photoUrl']),
+      nidNumber: _parseOptionalString(json['nidNumber']),
       dateOfBirth: _parseOptionalDate(json['dateOfBirth']),
-      occupation: json['occupation'] as String?,
-      gender: json['gender'] as String?,
-      maritalStatus: json['maritalStatus'] as String?,
-      nidFrontUrl: json['nidFrontUrl'] as String?,
-      nidBackUrl: json['nidBackUrl'] as String?,
-      defaultDashboard: json['defaultDashboard'] as String?,
-      availableRoles: List.unmodifiable(roles),
-      isActive: json['isActive'] as bool? ?? true,
-      createdAt: (json['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      updatedAt: (json['updatedAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      occupation: _parseOptionalString(json['occupation']),
+      gender: _parseOptionalString(json['gender']),
+      maritalStatus: _parseOptionalString(json['maritalStatus']),
+      nidFrontUrl: _parseOptionalString(json['nidFrontUrl']),
+      nidBackUrl: _parseOptionalString(json['nidBackUrl']),
+      defaultDashboard: _parseOptionalString(
+        json['defaultDashboard'],
+      )?.toLowerCase(),
+      availableRoles: _parseRoles(json['availableRoles']),
+      isActive: json['isActive'] is bool ? json['isActive'] as bool : true,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
     );
   }
 
   factory AppUserModel.fromEntity(AppUser user) {
     return AppUserModel(
-      uid: user.uid,
-      publicId: user.publicId,
-      name: user.name,
-      phoneNumber: user.phoneNumber,
-      email: user.email,
-      photoUrl: user.photoUrl,
-      nidNumber: user.nidNumber,
+      uid: user.uid.trim(),
+      publicId: user.publicId.trim().toUpperCase(),
+      name: user.name.trim(),
+      phoneNumber: _parseOptionalString(user.phoneNumber),
+      email: _parseOptionalString(user.email)?.toLowerCase(),
+      photoUrl: _parseOptionalString(user.photoUrl),
+      nidNumber: _parseOptionalString(user.nidNumber),
       dateOfBirth: user.dateOfBirth,
-      occupation: user.occupation,
-      gender: user.gender,
-      maritalStatus: user.maritalStatus,
-      nidFrontUrl: user.nidFrontUrl,
-      nidBackUrl: user.nidBackUrl,
-      defaultDashboard: user.defaultDashboard,
-      availableRoles: List.unmodifiable(user.availableRoles),
+      occupation: _parseOptionalString(user.occupation),
+      gender: _parseOptionalString(user.gender),
+      maritalStatus: _parseOptionalString(user.maritalStatus),
+      nidFrontUrl: _parseOptionalString(user.nidFrontUrl),
+      nidBackUrl: _parseOptionalString(user.nidBackUrl),
+      defaultDashboard: _parseOptionalString(
+        user.defaultDashboard,
+      )?.toLowerCase(),
+      availableRoles: _parseRoles(user.availableRoles),
       isActive: user.isActive,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
@@ -103,7 +125,7 @@ class AppUserModel extends AppUser {
       'phoneNumber': phoneNumber,
       'email': email,
       'photoUrl': photoUrl,
-      if (nidNumber != null) 'nidNumber': nidNumber,
+      'nidNumber': nidNumber,
       'dateOfBirth': dateOfBirth != null
           ? Timestamp.fromDate(dateOfBirth!)
           : null,

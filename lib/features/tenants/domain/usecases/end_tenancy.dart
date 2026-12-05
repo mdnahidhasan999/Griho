@@ -6,7 +6,7 @@ class EndTenancy {
 
   const EndTenancy({required this._repository});
 
-  Future<Tenant> call(String tenantId) async {
+  Future<Tenant> call(String tenantId) {
     final normalizedTenantId = tenantId.trim();
 
     if (normalizedTenantId.isEmpty) {

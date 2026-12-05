@@ -49,37 +49,50 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
   }
 
   Stream<QuerySnapshot> _getAccessStream(String uid) {
-    if (_accessStream == null || _accessStreamUid != uid) {
-      _accessStreamUid = uid;
-      _accessStream = FirebaseFirestore.instance
-          .collection('staffAccess')
-          .where('userId', isEqualTo: uid)
-          .where('staffRole', isEqualTo: 'electrician')
-          .snapshots();
+    final normalizedUid = uid.trim();
+    if (_accessStream == null || _accessStreamUid != normalizedUid) {
+      _accessStreamUid = normalizedUid;
+      if (normalizedUid.isEmpty) {
+        _accessStream = const Stream<QuerySnapshot>.empty();
+      } else {
+        _accessStream = FirebaseFirestore.instance
+            .collection('staffAccess')
+            .where('userId', isEqualTo: normalizedUid)
+            .where('staffRole', isEqualTo: 'electrician')
+            .snapshots();
+      }
     }
     return _accessStream!;
   }
 
   void _ensurePropertyStreams(String propertyId) {
-    if (_activeStreamsPropId == propertyId) {
+    final normalizedPropId = propertyId.trim();
+    if (normalizedPropId.isEmpty) {
+      _activeStreamsPropId = null;
+      _metersStream = const Stream<QuerySnapshot>.empty();
+      _repairsStream = const Stream<QuerySnapshot>.empty();
       return;
     }
-    _activeStreamsPropId = propertyId;
+
+    if (_activeStreamsPropId == normalizedPropId) {
+      return;
+    }
+    _activeStreamsPropId = normalizedPropId;
     final db = FirebaseFirestore.instance;
     _metersStream = db
         .collection('meterReadings')
-        .where('propertyId', isEqualTo: propertyId)
+        .where('propertyId', isEqualTo: normalizedPropId)
         .limit(50)
         .snapshots();
     _repairsStream = db
         .collection('maintenanceRequests')
-        .where('propertyId', isEqualTo: propertyId)
+        .where('propertyId', isEqualTo: normalizedPropId)
         .limit(50)
         .snapshots();
   }
 
   Future<HomeDocList> _getOrFetchInvites(dynamic profile) {
-    final uid = profile.uid.toString().trim();
+    final uid = (profile?.uid ?? '').toString().trim();
     if (_invitesFuture == null || _cachedForUid != uid) {
       _cachedForUid = uid;
       _invitesFuture = GrihoStaffInviteService.fetchPendingStaffInvites(
@@ -91,8 +104,11 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
   }
 
   void _refreshInvites(dynamic profile) {
+    if (!mounted) {
+      return;
+    }
     setState(() {
-      _cachedForUid = profile.uid.toString().trim();
+      _cachedForUid = (profile?.uid ?? '').toString().trim();
       _invitesFuture = GrihoStaffInviteService.fetchPendingStaffInvites(
         profile: profile,
         staffRole: 'electrician',
@@ -152,78 +168,140 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
     final prevCtrl = TextEditingController();
     final currCtrl = TextEditingController();
     final rateCtrl = TextEditingController(text: '9.0');
+    var validationError = '';
 
     try {
       final saved = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Record Unit Meter Reading'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                GrihoTextField(
-                  controller: unitCtrl,
-                  label: 'Unit Number / Label *',
-                  hint: 'e.g. Unit 2A',
-                  prefixIcon: Iconsax.home_2,
-                ),
-                const SizedBox(height: 12),
-                GrihoTextField(
-                  controller: prevCtrl,
-                  label: 'Previous Reading (kWh) *',
-                  hint: 'e.g. 1250',
-                  prefixIcon: Iconsax.flash_1,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('Record Unit Meter Reading'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GrihoTextField(
+                    controller: unitCtrl,
+                    label: 'Unit Number / Label *',
+                    hint: 'e.g. Unit 2A',
+                    prefixIcon: Iconsax.home_2,
+                    onChanged: (_) {
+                      if (validationError.isNotEmpty) {
+                        setDialogState(() => validationError = '');
+                      }
+                    },
                   ),
-                ),
-                const SizedBox(height: 12),
-                GrihoTextField(
-                  controller: currCtrl,
-                  label: 'Current Reading (kWh) *',
-                  hint: 'e.g. 1410',
-                  prefixIcon: Iconsax.flash_circle,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
+                  const SizedBox(height: 12),
+                  GrihoTextField(
+                    controller: prevCtrl,
+                    label: 'Previous Reading (kWh) *',
+                    hint: 'e.g. 1250',
+                    prefixIcon: Iconsax.flash_1,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    onChanged: (_) {
+                      if (validationError.isNotEmpty) {
+                        setDialogState(() => validationError = '');
+                      }
+                    },
                   ),
-                ),
-                const SizedBox(height: 12),
-                GrihoTextField(
-                  controller: rateCtrl,
-                  label: 'Rate per Unit (৳/kWh) *',
-                  prefixIcon: Iconsax.money_2,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
+                  const SizedBox(height: 12),
+                  GrihoTextField(
+                    controller: currCtrl,
+                    label: 'Current Reading (kWh) *',
+                    hint: 'e.g. 1410',
+                    prefixIcon: Iconsax.flash_circle,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    onChanged: (_) {
+                      if (validationError.isNotEmpty) {
+                        setDialogState(() => validationError = '');
+                      }
+                    },
                   ),
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  GrihoTextField(
+                    controller: rateCtrl,
+                    label: 'Rate per Unit (৳/kWh) *',
+                    prefixIcon: Iconsax.money_2,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    onChanged: (_) {
+                      if (validationError.isNotEmpty) {
+                        setDialogState(() => validationError = '');
+                      }
+                    },
+                  ),
+                  if (validationError.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        validationError,
+                        style: const TextStyle(
+                          color: GrihoColors.error,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton.icon(
+                onPressed: () {
+                  final prev = double.tryParse(prevCtrl.text.trim());
+                  final curr = double.tryParse(currCtrl.text.trim());
+                  final rate = double.tryParse(rateCtrl.text.trim());
+
+                  if (unitCtrl.text.trim().isEmpty) {
+                    setDialogState(
+                      () => validationError = 'Please enter a unit label.',
+                    );
+                    return;
+                  }
+                  if (prev == null ||
+                      !prev.isFinite ||
+                      prev < 0 ||
+                      curr == null ||
+                      !curr.isFinite ||
+                      curr < 0) {
+                    setDialogState(
+                      () => validationError =
+                          'Enter valid non-negative meter readings.',
+                    );
+                    return;
+                  }
+                  if (curr < prev) {
+                    setDialogState(
+                      () => validationError =
+                          'Current reading cannot be less than previous reading.',
+                    );
+                    return;
+                  }
+                  if (rate == null || !rate.isFinite || rate <= 0) {
+                    setDialogState(
+                      () => validationError =
+                          'Rate per unit must be greater than zero.',
+                    );
+                    return;
+                  }
+                  Navigator.pop(ctx, true);
+                },
+                icon: const Icon(Iconsax.flash_1, size: 18),
+                label: const Text('Save Reading'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton.icon(
-              onPressed: () {
-                final prev = double.tryParse(prevCtrl.text.trim());
-                final curr = double.tryParse(currCtrl.text.trim());
-                final rate = double.tryParse(rateCtrl.text.trim());
-                if (unitCtrl.text.trim().isEmpty ||
-                    prev == null ||
-                    curr == null ||
-                    curr < prev ||
-                    rate == null ||
-                    rate <= 0) {
-                  return;
-                }
-                Navigator.pop(ctx, true);
-              },
-              icon: const Icon(Iconsax.flash_1, size: 18),
-              label: const Text('Save Reading'),
-            ),
-          ],
         ),
       );
 
@@ -236,12 +314,19 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
       final rate = double.parse(rateCtrl.text.trim());
       final consumed = curr - prev;
       final totalBill = consumed * rate;
+      final unitLabel = unitCtrl.text.trim();
+      final ownerId = (activeAssignment['ownerId'] ?? '').toString().trim();
+      final propertyId = (activeAssignment['propertyId'] ?? '')
+          .toString()
+          .trim();
+      final propertyName = (activeAssignment['propertyName'] ?? 'Building')
+          .toString();
 
       await FirebaseFirestore.instance.collection('meterReadings').add({
-        'ownerId': activeAssignment['ownerId'],
-        'propertyId': activeAssignment['propertyId'],
-        'propertyName': activeAssignment['propertyName'],
-        'unitLabel': unitCtrl.text.trim(),
+        'ownerId': ownerId,
+        'propertyId': propertyId,
+        'propertyName': propertyName,
+        'unitLabel': unitLabel,
         'previousReading': prev,
         'currentReading': curr,
         'consumedUnits': consumed,
@@ -253,15 +338,14 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
       });
 
       await AuditLoggerService.log(
-        ownerId: (activeAssignment['ownerId'] ?? '').toString(),
-        propertyId: (activeAssignment['propertyId'] ?? '').toString(),
-        propertyName: (activeAssignment['propertyName'] ?? 'Building')
-            .toString(),
+        ownerId: ownerId,
+        propertyId: propertyId,
+        propertyName: propertyName,
         category: 'billing',
         actorRole: 'electrician',
         actionTitle: 'Electricity Meter Reading Logged',
         details:
-            '${unitCtrl.text.trim()}:${consumed.toStringAsFixed(1)} kWh consumed (৳${totalBill.toStringAsFixed(0)}) logged by Electrician${profile.name}.',
+            '$unitLabel: ${consumed.toStringAsFixed(1)} kWh consumed (৳${totalBill.toStringAsFixed(0)}) logged by Electrician ${profile.name}.',
       );
 
       if (!mounted) {
@@ -285,6 +369,7 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
   }
 
   void _openRepairsSheet(String propertyId, String actorName) {
+    _ensurePropertyStreams(propertyId);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -293,7 +378,7 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
         child: SizedBox(
           height: MediaQuery.of(context).size.height * 0.72,
           child: _ElectricalRepairsSheet(
-            propertyId: propertyId,
+            stream: _repairsStream,
             actorName: actorName,
           ),
         ),
@@ -306,6 +391,7 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
     HomeJsonMap activeAssignment,
     dynamic profile,
   ) {
+    _ensurePropertyStreams(propertyId);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -314,7 +400,7 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
         child: SizedBox(
           height: MediaQuery.of(context).size.height * 0.72,
           child: _MeterLogsSheet(
-            propertyId: propertyId,
+            stream: _metersStream,
             onAddReading: () => _showLogMeterReadingDialog(
               activeAssignment: activeAssignment,
               profile: profile,
@@ -412,7 +498,7 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
                             icon: Iconsax.flash_1,
                             title: 'No Active Building Assignment',
                             subtitle:
-                                'Provide your Griho ID (${profile.publicId}) or Phone (${profile.phoneNumber}) to the property owner to get authorized for meter readings and electrical repairs.',
+                                'Provide your Griho ID (${profile.publicId}) or Phone (${profile.phoneNumber}) with the property owner to get authorized for meter readings and electrical repairs.',
                           ),
                         ],
                       ),
@@ -420,11 +506,13 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
                   }
 
                   final currentAssignment = activeAccessList.firstWhere(
-                    (a) => a['propertyId'] == _selectedPropertyId,
+                    (a) =>
+                        (a['propertyId'] ?? '').toString().trim() ==
+                        _selectedPropertyId,
                     orElse: () => activeAccessList.first,
                   );
                   final activePropertyId =
-                      (currentAssignment['propertyId'] ?? '').toString();
+                      (currentAssignment['propertyId'] ?? '').toString().trim();
                   final activePropertyName =
                       (currentAssignment['propertyName'] ?? 'Assigned Building')
                           .toString();
@@ -442,7 +530,7 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
                           for (final d in meterDocs) {
                             final m = homeAsMap(d.data());
                             final amt = m['calculatedAmount'];
-                            if (amt is num) {
+                            if (amt is num && amt.isFinite) {
                               totalMeterAmount += amt.toDouble();
                             }
                           }
@@ -521,7 +609,9 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
                                     items: activeAccessList
                                         .map(
                                           (a) => DropdownMenuItem<String>(
-                                            value: a['propertyId'].toString(),
+                                            value: (a['propertyId'] ?? '')
+                                                .toString()
+                                                .trim(),
                                             child: Text(
                                               (a['propertyName'] ?? 'Building')
                                                   .toString(),
@@ -530,7 +620,7 @@ class _ElectricianHomeScreenState extends ConsumerState<ElectricianHomeScreen> {
                                         )
                                         .toList(),
                                     onChanged: (v) {
-                                      if (v != null) {
+                                      if (v != null && mounted) {
                                         setState(() => _selectedPropertyId = v);
                                       }
                                     },
@@ -809,24 +899,21 @@ class _ElectricalRepairsList extends StatelessWidget {
 }
 
 class _ElectricalRepairsSheet extends StatelessWidget {
-  final String propertyId;
+  final Stream<QuerySnapshot> stream;
   final String actorName;
 
   const _ElectricalRepairsSheet({
-    required this.propertyId,
+    required this.stream,
     required this.actorName,
   });
 
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('maintenanceRequests')
-          .where('propertyId', isEqualTo: propertyId)
-          .limit(50)
-          .snapshots(),
+      stream: stream,
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
           return const GrihoLoadingView(message: 'Loading repair tickets...');
         }
         final docs = (snapshot.data?.docs ?? []).where((doc) {
@@ -851,22 +938,19 @@ class _ElectricalRepairsSheet extends StatelessWidget {
 }
 
 class _MeterLogsSheet extends StatelessWidget {
-  final String propertyId;
+  final Stream<QuerySnapshot> stream;
   final VoidCallback onAddReading;
 
-  const _MeterLogsSheet({required this.propertyId, required this.onAddReading});
+  const _MeterLogsSheet({required this.stream, required this.onAddReading});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('meterReadings')
-          .where('propertyId', isEqualTo: propertyId)
-          .limit(50)
-          .snapshots(),
+      stream: stream,
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
           return const GrihoLoadingView(message: 'Loading meter logs...');
         }
         final docs = snapshot.data?.docs ?? [];

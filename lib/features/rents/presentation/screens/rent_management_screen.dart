@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../app/router/route_names.dart';
 import '../../../../core/design_system/design_system.dart';
+import '../../../../core/services/audit_logger_service.dart';
 import '../../../properties/domain/entities/property.dart';
 import '../../../properties/presentation/providers/property_provider.dart';
 import '../../../tenants/data/models/tenant_model.dart';
@@ -40,6 +41,10 @@ class _RentManagementScreenState extends ConsumerState<RentManagementScreen> {
   bool _isChangingBulkRent = false;
   String? _errorMessage;
 
+  static DateTime _dateOnly(DateTime value) {
+    return DateTime(value.year, value.month, value.day);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -57,7 +62,12 @@ class _RentManagementScreenState extends ConsumerState<RentManagementScreen> {
     });
 
     try {
-      final unit = await ref.read(unitByIdProvider(widget.unitId).future);
+      final normalizedUnitId = widget.unitId.trim();
+      if (normalizedUnitId.isEmpty) {
+        throw StateError('Unit ID cannot be empty.');
+      }
+
+      final unit = await ref.read(unitByIdProvider(normalizedUnitId).future);
       if (unit == null) {
         throw StateError('Unit not found.');
       }
@@ -74,7 +84,6 @@ class _RentManagementScreenState extends ConsumerState<RentManagementScreen> {
         ref.invalidate(currentRentRateProvider(rateArgs));
       }
 
-      // Fetch active tenants and current rent rate concurrently.
       final results = await Future.wait<dynamic>([
         ref.read(getActiveTenantsByUnitIdProvider)(unit.id),
         ref.read(currentRentRateProvider(rateArgs).future),
@@ -86,6 +95,7 @@ class _RentManagementScreenState extends ConsumerState<RentManagementScreen> {
       if (tenants.isEmpty && unit.status == UnitStatus.occupied) {
         final snap = await FirebaseFirestore.instance
             .collection('tenants')
+            .where('ownerId', isEqualTo: property.ownerId)
             .where('unitId', isEqualTo: unit.id)
             .where('status', isEqualTo: 'active')
             .limit(10)
@@ -131,7 +141,6 @@ class _RentManagementScreenState extends ConsumerState<RentManagementScreen> {
       RouteNames.changeUnitRent.replaceFirst(':unitId', unit.id),
     );
 
-    // Only update/refresh if the user actually saved a new rent rate.
     if (!mounted || updatedRate == null) {
       return;
     }
@@ -225,9 +234,8 @@ class _RentManagementScreenState extends ConsumerState<RentManagementScreen> {
       return;
     }
 
-    setState(() => _isChangingBulkRent = false);
-
     if (result == null) {
+      setState(() => _isChangingBulkRent = false);
       final error = ref
           .read(rentRateControllerProvider)
           .whenOrNull(error: (e, _) => e.toString());
@@ -254,13 +262,40 @@ class _RentManagementScreenState extends ConsumerState<RentManagementScreen> {
       );
     }
 
+    final action = adjustmentType == RentAdjustmentType.increase
+        ? 'increased'
+        : 'decreased';
+
+    await AuditLoggerService.log(
+      ownerId: property.ownerId,
+      propertyId: property.id,
+      propertyName: property.name,
+      category: 'rent',
+      actionTitle: isFloorScope
+          ? 'Floor ${unit.floorNumber} Rent Adjusted'
+          : 'Property-Wide Rent Adjusted',
+      details:
+          'Monthly rent $action by ৳${formatRentAmount(amount)} across ${result.length} unit(s) effective ${formatRentDate(effectiveFrom)}.',
+    );
+
+    if (!mounted) {
+      return;
+    }
+
     final updatedThisUnit = result
         .where((r) => r.unitId == unit.id)
         .firstOrNull;
-    if (updatedThisUnit != null && !effectiveFrom.isAfter(DateTime.now())) {
-      setState(() => _currentRentRate = updatedThisUnit);
+    final today = _dateOnly(DateTime.now());
+    if (updatedThisUnit != null && !_dateOnly(effectiveFrom).isAfter(today)) {
+      setState(() {
+        _currentRentRate = updatedThisUnit;
+        _isChangingBulkRent = false;
+      });
     } else {
       await _loadData(forceRefresh: true);
+      if (mounted) {
+        setState(() => _isChangingBulkRent = false);
+      }
     }
 
     if (!mounted) {
@@ -268,13 +303,10 @@ class _RentManagementScreenState extends ConsumerState<RentManagementScreen> {
     }
 
     final scopeLabel = isFloorScope ? 'Floor' : 'Property';
-    final action = adjustmentType == RentAdjustmentType.increase
-        ? 'increased'
-        : 'decreased';
 
     GrihoFeedback.showSuccess(
       context,
-      '$scopeLabel rent$action by ৳${formatRentAmount(amount)} for${result.length} unit(s).',
+      '$scopeLabel rent $action by ৳${formatRentAmount(amount)} for ${result.length} unit(s).',
     );
   }
 
@@ -756,7 +788,7 @@ class _BulkRentAdjustmentDialog extends StatefulWidget {
 
 class _BulkRentAdjustmentDialogState extends State<_BulkRentAdjustmentDialog> {
   final _amountController = TextEditingController();
-  DateTime _selectedDate = DateTime.now();
+  DateTime _selectedDate = _RentManagementScreenState._dateOnly(DateTime.now());
   RentAdjustmentType _adjustmentType = RentAdjustmentType.increase;
 
   @override
@@ -766,10 +798,14 @@ class _BulkRentAdjustmentDialogState extends State<_BulkRentAdjustmentDialog> {
   }
 
   Future<void> _selectEffectiveDate() async {
+    final initial = _selectedDate.isBefore(DateTime(2020))
+        ? DateTime(2020)
+        : _selectedDate;
+
     final picked = await showDatePicker(
       context: context,
-      initialDate: _selectedDate,
-      firstDate: DateTime.now(),
+      initialDate: initial,
+      firstDate: DateTime(2020),
       lastDate: DateTime(2100),
     );
 
@@ -778,13 +814,13 @@ class _BulkRentAdjustmentDialogState extends State<_BulkRentAdjustmentDialog> {
     }
 
     setState(() {
-      _selectedDate = DateTime(picked.year, picked.month, picked.day);
+      _selectedDate = _RentManagementScreenState._dateOnly(picked);
     });
   }
 
   void _submit() {
     final amount = double.tryParse(_amountController.text.trim());
-    if (amount == null || amount <= 0) {
+    if (amount == null || !amount.isFinite || amount <= 0) {
       GrihoFeedback.showError(
         context,
         'Please enter a valid adjustment amount.',

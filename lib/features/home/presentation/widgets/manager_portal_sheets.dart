@@ -56,13 +56,25 @@ class _ManagerUnitsSheetContentState extends State<_ManagerUnitsSheetContent> {
     _filter = widget.initialFilter;
   }
 
+  void _openUnitDetails(BuildContext context, String unitId) {
+    final trimmed = unitId.trim();
+    if (trimmed.isEmpty || !context.mounted) {
+      return;
+    }
+    Navigator.pop(context);
+    context.push(RouteNames.unitDetails.replaceFirst(':unitId', trimmed));
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
     final filteredDocs = widget.unitDocs.where((doc) {
       final d = homeAsMap(doc.data());
-      final status = (d['status'] ?? 'available').toString();
+      final status = (d['status'] ?? 'available')
+          .toString()
+          .trim()
+          .toLowerCase();
       if (_filter == 'available') {
         return status == 'available';
       }
@@ -143,12 +155,19 @@ class _ManagerUnitsSheetContentState extends State<_ManagerUnitsSheetContent> {
                       itemBuilder: (_, i) {
                         final doc = filteredDocs[i];
                         final d = homeAsMap(doc.data());
-                        final unitId = doc.id;
-                        final unitNum = (d['unitNumber'] ?? '').toString();
-                        final name = (d['name'] ?? '').toString();
+                        final unitId = doc.id.trim();
+                        final unitNum = (d['unitNumber'] ?? '')
+                            .toString()
+                            .trim();
+                        final name = (d['name'] ?? '').toString().trim();
                         final floor = d['floorNumber'] ?? 1;
-                        final status = (d['status'] ?? 'available').toString();
-                        final propId = (d['propertyId'] ?? '').toString();
+                        final status = (d['status'] ?? 'available')
+                            .toString()
+                            .trim()
+                            .toLowerCase();
+                        final propId = (d['propertyId'] ?? '')
+                            .toString()
+                            .trim();
                         final propName =
                             widget.propertyNames[propId] ?? 'Assigned Building';
                         final isAvailable = status == 'available';
@@ -176,15 +195,8 @@ class _ManagerUnitsSheetContentState extends State<_ManagerUnitsSheetContent> {
                                 children: [
                                   InkWell(
                                     borderRadius: BorderRadius.circular(12),
-                                    onTap: () {
-                                      Navigator.pop(context);
-                                      context.push(
-                                        RouteNames.unitDetails.replaceFirst(
-                                          ':unitId',
-                                          unitId,
-                                        ),
-                                      );
-                                    },
+                                    onTap: () =>
+                                        _openUnitDetails(context, unitId),
                                     child: Row(
                                       children: [
                                         Container(
@@ -267,16 +279,8 @@ class _ManagerUnitsSheetContentState extends State<_ManagerUnitsSheetContent> {
                                     children: [
                                       Expanded(
                                         child: OutlinedButton.icon(
-                                          onPressed: () {
-                                            Navigator.pop(context);
-                                            context.push(
-                                              RouteNames.unitDetails
-                                                  .replaceFirst(
-                                                    ':unitId',
-                                                    unitId,
-                                                  ),
-                                            );
-                                          },
+                                          onPressed: () =>
+                                              _openUnitDetails(context, unitId),
                                           icon: const Icon(
                                             Iconsax.info_circle,
                                             size: 16,
@@ -293,6 +297,7 @@ class _ManagerUnitsSheetContentState extends State<_ManagerUnitsSheetContent> {
                                         Expanded(
                                           child: FilledButton.tonalIcon(
                                             onPressed: () {
+                                              if (!context.mounted) return;
                                               Navigator.pop(context);
                                               context.push(
                                                 RouteNames.addTenant,
@@ -374,7 +379,10 @@ class _ManagerTenantsSheetContentState
 
     final filtered = widget.tenantDocs.where((doc) {
       final d = homeAsMap(doc.data());
-      final status = (d['status'] ?? 'inactive').toString();
+      final status = (d['status'] ?? 'inactive')
+          .toString()
+          .trim()
+          .toLowerCase();
       if (_statusFilter == 'active') {
         return status == 'active';
       }
@@ -455,11 +463,18 @@ class _ManagerTenantsSheetContentState
                       itemBuilder: (_, i) {
                         final doc = filtered[i];
                         final d = homeAsMap(doc.data());
-                        final tenantId = doc.id;
-                        final name = (d['name'] ?? 'Resident').toString();
-                        final phone = (d['phone'] ?? '').toString();
-                        final status = (d['status'] ?? 'inactive').toString();
-                        final propId = (d['propertyId'] ?? '').toString();
+                        final tenantId = doc.id.trim();
+                        final name = (d['name'] ?? 'Resident')
+                            .toString()
+                            .trim();
+                        final phone = (d['phone'] ?? '').toString().trim();
+                        final status = (d['status'] ?? 'inactive')
+                            .toString()
+                            .trim()
+                            .toLowerCase();
+                        final propId = (d['propertyId'] ?? '')
+                            .toString()
+                            .trim();
                         final propName =
                             widget.propertyNames[propId] ?? 'Assigned Building';
                         final isActive = status == 'active';
@@ -492,7 +507,7 @@ class _ManagerTenantsSheetContentState
                                 ),
                               ),
                               title: Text(
-                                name,
+                                name.isNotEmpty ? name : 'Resident',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w800,
                                   fontSize: 15,
@@ -502,7 +517,11 @@ class _ManagerTenantsSheetContentState
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   const SizedBox(height: 2),
-                                  Text('$propName • $phone'),
+                                  Text(
+                                    phone.isNotEmpty
+                                        ? '$propName • $phone'
+                                        : propName,
+                                  ),
                                   const SizedBox(height: 2),
                                   Text(
                                     isActive
@@ -523,6 +542,9 @@ class _ManagerTenantsSheetContentState
                                 size: 18,
                               ),
                               onTap: () {
+                                if (tenantId.isEmpty || !context.mounted) {
+                                  return;
+                                }
                                 Navigator.pop(context);
                                 context.push(
                                   RouteNames.tenantDetails.replaceFirst(
@@ -543,6 +565,7 @@ class _ManagerTenantsSheetContentState
                 label: 'Register New Resident',
                 icon: Iconsax.user_add,
                 onPressed: () {
+                  if (!context.mounted) return;
                   Navigator.pop(context);
                   context.push(RouteNames.addTenant);
                 },

@@ -7,6 +7,11 @@ class GetPendingInvitationByPhone {
   const GetPendingInvitationByPhone({required this._repository});
 
   Future<TenantInvitation?> call(String phone) {
-    return _repository.getPendingInvitationByPhone(phone);
+    final normalizedPhone = phone.trim();
+    if (normalizedPhone.isEmpty) {
+      throw ArgumentError('Phone number cannot be empty.');
+    }
+
+    return _repository.getPendingInvitationByPhone(normalizedPhone);
   }
 }

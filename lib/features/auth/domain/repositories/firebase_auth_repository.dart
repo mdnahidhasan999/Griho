@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../data/datasources/firebase_auth_datasource.dart';
@@ -5,6 +6,9 @@ import '../../domain/entities/app_user.dart';
 import '../../domain/repositories/auth_repository.dart';
 
 class FirebaseAuthRepository implements AuthRepository {
+  static final DateTime _fallbackTimestamp =
+      DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
   final FirebaseAuthDataSource _dataSource;
 
   FirebaseAuthRepository({FirebaseAuthDataSource? dataSource})
@@ -12,9 +16,9 @@ class FirebaseAuthRepository implements AuthRepository {
 
   @override
   Stream<AppUser?> get authStateChanges {
-    return _dataSource.authStateChanges.map(
-      (user) => user == null ? null : _mapFirebaseUser(user),
-    );
+    return _dataSource.authStateChanges
+        .map((user) => user == null ? null : _mapFirebaseUser(user))
+        .distinct();
   }
 
   @override
@@ -34,7 +38,7 @@ class FirebaseAuthRepository implements AuthRepository {
     required void Function() onAutoVerified,
   }) {
     return _dataSource.sendOtp(
-      phoneNumber: phoneNumber,
+      phoneNumber: phoneNumber.trim(),
       onCodeSent: onCodeSent,
       onVerificationFailed: onVerificationFailed,
       onAutoVerified: onAutoVerified,
@@ -47,11 +51,18 @@ class FirebaseAuthRepository implements AuthRepository {
     required String smsCode,
   }) async {
     final credential = await _dataSource.verifyOtp(
-      verificationId: verificationId,
-      smsCode: smsCode,
+      verificationId: verificationId.trim(),
+      smsCode: smsCode.trim(),
     );
 
-    return _mapFirebaseUser(credential.user!);
+    final user = credential.user;
+    if (user == null) {
+      throw StateError(
+        'OTP verification succeeded, but no authenticated user was returned.',
+      );
+    }
+
+    return _mapFirebaseUser(user);
   }
 
   @override
@@ -59,18 +70,28 @@ class FirebaseAuthRepository implements AuthRepository {
     return _dataSource.signOut();
   }
 
+  String? _optionalString(String? value, {bool lowercase = false}) {
+    final trimmed = value?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      return null;
+    }
+    return lowercase ? trimmed.toLowerCase() : trimmed;
+  }
+
   AppUser _mapFirebaseUser(User user) {
+    final createdAt = user.metadata.creationTime ?? _fallbackTimestamp;
+    final updatedAt = user.metadata.lastSignInTime ?? createdAt;
+
     return AppUser(
       uid: user.uid,
       publicId: '',
-      // role রিমুভ করা হয়েছে
-      name: user.displayName ?? '',
-      phoneNumber: user.phoneNumber,
-      email: user.email,
-      photoUrl: user.photoURL,
+      name: user.displayName?.trim() ?? '',
+      phoneNumber: _optionalString(user.phoneNumber),
+      email: _optionalString(user.email, lowercase: true),
+      photoUrl: _optionalString(user.photoURL),
       isActive: true,
-      createdAt: DateTime.now(),
-      updatedAt: DateTime.now(),
+      createdAt: createdAt,
+      updatedAt: updatedAt,
     );
   }
 }

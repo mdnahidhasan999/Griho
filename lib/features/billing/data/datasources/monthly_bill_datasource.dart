@@ -32,6 +32,12 @@ class MonthlyBillDataSource {
   Future<MonthlyBillModel> createMonthlyBill({
     required CreateMonthlyBillRequest request,
   }) async {
+    if (request.type == MonthlyBillType.rent) {
+      throw ArgumentError(
+        'Rent records must be created through the monthly rents data source.',
+      );
+    }
+
     final ownerId = request.ownerId.trim();
     final propertyId = request.propertyId.trim();
     final floorId = request.floorId.trim();
@@ -128,6 +134,10 @@ class MonthlyBillDataSource {
       }
 
       final existing = MonthlyBillModel.fromFirestore(existingSnapshot);
+      final pendingAmount = _readDoubleField(
+        existingSnapshot.data(),
+        'pendingPaymentAmount',
+      );
 
       if (existing.status == MonthlyBillStatus.cancelled) {
         final replacement = initialBill.copyWithModel(
@@ -145,6 +155,12 @@ class MonthlyBillDataSource {
       if (!canOverrideFixedWithVariable) {
         throw StateError(
           'Monthly bill already exists for this tenant, bill type and billing period.',
+        );
+      }
+
+      if (pendingAmount > 0) {
+        throw StateError(
+          'Resolve the pending payment verification first before overriding this bill.',
         );
       }
 
@@ -280,16 +296,14 @@ class MonthlyBillDataSource {
     _validateRequiredId(normalizedTenantId, 'Tenant ID');
 
     final normalizedPeriodStart = _normalizeMonthStart(billingPeriodStart);
+    final periodTimestamp = Timestamp.fromDate(normalizedPeriodStart);
 
     if (type == MonthlyBillType.rent) {
       final rentSnap = await _rentCollection
           .where('ownerId', isEqualTo: normalizedOwnerId)
           .where('unitId', isEqualTo: normalizedUnitId)
           .where('tenantId', isEqualTo: normalizedTenantId)
-          .where(
-            'billingPeriodStart',
-            isEqualTo: Timestamp.fromDate(normalizedPeriodStart),
-          )
+          .where('billingPeriodStart', isEqualTo: periodTimestamp)
           .limit(1)
           .get();
 
@@ -306,10 +320,7 @@ class MonthlyBillDataSource {
         .where('ownerId', isEqualTo: normalizedOwnerId)
         .where('unitId', isEqualTo: normalizedUnitId)
         .where('tenantId', isEqualTo: normalizedTenantId)
-        .where(
-          'billingPeriodStart',
-          isEqualTo: Timestamp.fromDate(normalizedPeriodStart),
-        )
+        .where('billingPeriodStart', isEqualTo: periodTimestamp)
         .where('type', isEqualTo: type.name)
         .limit(1)
         .get();
@@ -378,7 +389,13 @@ class MonthlyBillDataSource {
         .limit(20)
         .get();
 
-    return snapshot.docs.map(MonthlyRentModel.fromFirestore).toList();
+    final rents = snapshot.docs.map(MonthlyRentModel.fromFirestore).toList()
+      ..sort((a, b) {
+        final unitCompare = a.unitId.compareTo(b.unitId);
+        if (unitCompare != 0) return unitCompare;
+        return a.id.compareTo(b.id);
+      });
+    return rents;
   }
 
   // ==========================================================================
@@ -391,6 +408,7 @@ class MonthlyBillDataSource {
   }) async {
     final normalizedTenantUserId = tenantUserId.trim();
     _validateRequiredId(normalizedTenantUserId, 'Tenant User ID');
+    _validateLimit(limit);
 
     final results = await Future.wait([
       _collection
@@ -449,23 +467,7 @@ class MonthlyBillDataSource {
         .map(MonthlyRentModel.fromFirestore)
         .map(MonthlyBillModel.fromMonthlyRent);
 
-    final bills = [...rentBills, ...utilityBills]
-      ..sort((a, b) {
-        final unitCompare = a.unitId.compareTo(b.unitId);
-        if (unitCompare != 0) {
-          return unitCompare;
-        }
-
-        final typeOrderA = a.type == MonthlyBillType.rent ? 0 : 1;
-        final typeOrderB = b.type == MonthlyBillType.rent ? 0 : 1;
-        if (typeOrderA != typeOrderB) {
-          return typeOrderA.compareTo(typeOrderB);
-        }
-
-        return a.type.name.compareTo(b.type.name);
-      });
-
-    return bills;
+    return _sortCombinedBills([...rentBills, ...utilityBills]);
   }
 
   // ==========================================================================
@@ -482,6 +484,7 @@ class MonthlyBillDataSource {
 
     _validateRequiredId(normalizedOwnerId, 'Owner ID');
     _validateRequiredId(normalizedPropertyId, 'Property ID');
+    _validateLimit(limit);
 
     final results = await Future.wait([
       _collection
@@ -505,7 +508,7 @@ class MonthlyBillDataSource {
   }
 
   // ==========================================================================
-  // CANCEL BILL OR RENT (NO EXTRA POST-UPDATE READ)
+  // CANCEL BILL OR RENT (ATOMIC TRANSACTION)
   // ==========================================================================
 
   Future<MonthlyBillModel?> cancelMonthlyBill(String billId) async {
@@ -515,82 +518,87 @@ class MonthlyBillDataSource {
     }
 
     final document = _collection.doc(normalizedBillId);
-    final snapshot = await document.get();
+    final rentDoc = _rentCollection.doc(normalizedBillId);
+    final now = DateTime.now();
 
-    if (snapshot.exists) {
-      final existing = MonthlyBillModel.fromFirestore(snapshot);
-      final rawData = snapshot.data()!;
-      final pendingAmount = (rawData['pendingPaymentAmount'] is num)
-          ? (rawData['pendingPaymentAmount'] as num).toDouble()
-          : 0.0;
+    return _firestore.runTransaction<MonthlyBillModel?>((transaction) async {
+      final snapshot = await transaction.get(document);
 
-      if (existing.status == MonthlyBillStatus.paid ||
-          existing.paidAmount > 0) {
-        throw StateError('A paid or partially paid bill cannot be cancelled.');
+      if (snapshot.exists) {
+        final existing = MonthlyBillModel.fromFirestore(snapshot);
+        final pendingAmount = _readDoubleField(
+          snapshot.data(),
+          'pendingPaymentAmount',
+        );
+
+        if (existing.status == MonthlyBillStatus.paid ||
+            existing.paidAmount > 0) {
+          throw StateError(
+            'A paid or partially paid bill cannot be cancelled.',
+          );
+        }
+
+        if (pendingAmount > 0) {
+          throw StateError(
+            'Reject the pending payment verification first before cancelling this bill.',
+          );
+        }
+
+        if (existing.status == MonthlyBillStatus.cancelled) {
+          return existing;
+        }
+
+        transaction.update(document, {
+          'status': MonthlyBillStatus.cancelled.name,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+
+        return existing.copyWithModel(
+          status: MonthlyBillStatus.cancelled,
+          updatedAt: now,
+        );
+      }
+
+      final rentSnapshot = await transaction.get(rentDoc);
+      if (!rentSnapshot.exists) {
+        return null;
+      }
+
+      final existingRent = MonthlyRentModel.fromFirestore(rentSnapshot);
+      final paidAmount = _readDoubleField(rentSnapshot.data(), 'paidAmount');
+      final pendingAmount = _readDoubleField(
+        rentSnapshot.data(),
+        'pendingPaymentAmount',
+      );
+
+      if (existingRent.status == MonthlyRentStatus.paid || paidAmount > 0) {
+        throw StateError(
+          'A paid or partially paid rent record cannot be cancelled.',
+        );
       }
 
       if (pendingAmount > 0) {
         throw StateError(
-          'Reject the pending payment verification first before cancelling this bill.',
+          'Reject the pending payment verification first before cancelling this rent.',
         );
       }
 
-      if (existing.status == MonthlyBillStatus.cancelled) {
-        return existing;
+      if (existingRent.status == MonthlyRentStatus.cancelled) {
+        return MonthlyBillModel.fromMonthlyRent(existingRent);
       }
 
-      final now = DateTime.now();
-      await document.update({
-        'status': MonthlyBillStatus.cancelled.name,
+      transaction.update(rentDoc, {
+        'status': MonthlyRentStatus.cancelled.name,
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
-      return existing.copyWithModel(
-        status: MonthlyBillStatus.cancelled,
-        updatedAt: now,
+      return MonthlyBillModel.fromMonthlyRent(
+        existingRent.copyWith(
+          status: MonthlyRentStatus.cancelled,
+          updatedAt: now,
+        ),
       );
-    }
-
-    final rentDoc = _rentCollection.doc(normalizedBillId);
-    final rentSnapshot = await rentDoc.get();
-
-    if (!rentSnapshot.exists) {
-      return null;
-    }
-
-    final existingRent = MonthlyRentModel.fromFirestore(rentSnapshot);
-    final rentRaw = rentSnapshot.data()!;
-    final paidAmount = (rentRaw['paidAmount'] is num)
-        ? (rentRaw['paidAmount'] as num).toDouble()
-        : 0.0;
-    final pendingAmount = (rentRaw['pendingPaymentAmount'] is num)
-        ? (rentRaw['pendingPaymentAmount'] as num).toDouble()
-        : 0.0;
-
-    if (existingRent.status == MonthlyRentStatus.paid || paidAmount > 0) {
-      throw StateError(
-        'A paid or partially paid rent record cannot be cancelled.',
-      );
-    }
-
-    if (pendingAmount > 0) {
-      throw StateError(
-        'Reject the pending payment verification first before cancelling this rent.',
-      );
-    }
-
-    final now = DateTime.now();
-    await rentDoc.update({
-      'status': MonthlyRentStatus.cancelled.name,
-      'updatedAt': FieldValue.serverTimestamp(),
     });
-
-    return MonthlyBillModel.fromMonthlyRent(
-      existingRent.copyWith(
-        status: MonthlyRentStatus.cancelled,
-        updatedAt: now,
-      ),
-    );
   }
 
   // ==========================================================================
@@ -618,9 +626,25 @@ class MonthlyBillDataSource {
         return isRentA.compareTo(isRentB);
       }
 
-      return a.type.name.compareTo(b.type.name);
+      final typeCompare = a.type.name.compareTo(b.type.name);
+      if (typeCompare != 0) {
+        return typeCompare;
+      }
+
+      return a.id.compareTo(b.id);
     });
     return list;
+  }
+
+  double _readDoubleField(JsonMap? data, String key) {
+    final value = data?[key];
+    if (value is num) {
+      final parsed = value.toDouble();
+      if (!parsed.isNaN && !parsed.isInfinite) {
+        return parsed;
+      }
+    }
+    return 0.0;
   }
 
   DateTime _normalizeMonthStart(DateTime date) =>
@@ -635,6 +659,12 @@ class MonthlyBillDataSource {
   void _validateRequiredId(String value, String label) {
     if (value.isEmpty) {
       throw ArgumentError('$label cannot be empty.');
+    }
+  }
+
+  void _validateLimit(int limit) {
+    if (limit <= 0) {
+      throw ArgumentError('Limit must be greater than zero.');
     }
   }
 }

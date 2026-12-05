@@ -23,7 +23,8 @@ final propertyRepositoryProvider = Provider<PropertyRepository>((ref) {
   );
 });
 
-/// Cache-first lookup: reuses `currentOwnerPropertiesProvider` if already loaded.
+/// Cache-first lookup: reactively reuses the matching item from
+/// `currentOwnerPropertiesProvider` when already loaded.
 final propertyByIdProvider = FutureProvider.family<Property?, String>((
   ref,
   propertyId,
@@ -33,15 +34,25 @@ final propertyByIdProvider = FutureProvider.family<Property?, String>((
     return null;
   }
 
-  final cachedList = ref.read(currentOwnerPropertiesProvider).value;
-  if (cachedList != null) {
-    for (final property in cachedList) {
-      if (property.id == normalizedId) {
-        return property;
+  final cachedProperty = ref.watch(
+    currentOwnerPropertiesProvider.select((asyncProperties) {
+      final list = asyncProperties.value;
+      if (list == null) {
+        return null;
       }
-    }
+      for (final property in list) {
+        if (property.id.trim() == normalizedId) {
+          return property;
+        }
+      }
+      return null;
+    }),
+  );
+
+  if (cachedProperty != null) {
+    return cachedProperty;
   }
 
-  final repository = ref.read(propertyRepositoryProvider);
+  final repository = ref.watch(propertyRepositoryProvider);
   return repository.getPropertyById(normalizedId);
 });

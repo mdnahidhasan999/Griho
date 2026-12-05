@@ -6,11 +6,11 @@ class GetTenantAccess {
 
   const GetTenantAccess(this._repository);
 
-  Future<TenantAccess?> call(String userId) async {
+  Future<TenantAccess?> call(String userId) {
     final normalizedUserId = userId.trim();
 
     if (normalizedUserId.isEmpty) {
-      return null;
+      return Future<TenantAccess?>.value(null);
     }
 
     return _repository.getTenantAccessByUserId(normalizedUserId);

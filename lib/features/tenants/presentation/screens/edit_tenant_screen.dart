@@ -54,14 +54,21 @@ class _EditTenantScreenState extends ConsumerState<EditTenantScreen> {
   }
 
   String? _getValidatedPhone() {
-    final value = _phoneNumber.trim();
-    if (!PhoneNumberUtils.isValid(value)) {
+    final trimmed = _phoneNumber.trim();
+    if (trimmed.isEmpty) {
       return null;
     }
-    return PhoneNumberUtils.normalize(value);
+    final cleanPhone = PhoneNumberUtils.clean(trimmed);
+    if (!PhoneNumberUtils.isValid(cleanPhone)) {
+      return null;
+    }
+    return PhoneNumberUtils.normalize(cleanPhone);
   }
 
   Future<void> _updateTenant() async {
+    if (ref.read(tenantControllerProvider).isLoading) {
+      return;
+    }
     FocusScope.of(context).unfocus();
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
@@ -89,17 +96,24 @@ class _EditTenantScreenState extends ConsumerState<EditTenantScreen> {
     }
 
     final name = _nameController.text.trim();
-    final email = _emailController.text.trim();
+    final email = _emailController.text.trim().toLowerCase();
     final nid = _nidController.text.trim();
+
+    final existingCleanPhone = PhoneNumberUtils.clean(widget.tenant.phone);
+    final existingNormalizedPhone = PhoneNumberUtils.isValid(existingCleanPhone)
+        ? PhoneNumberUtils.normalize(existingCleanPhone)
+        : widget.tenant.phone.trim();
+    final existingEmail = widget.tenant.email?.trim().toLowerCase() ?? '';
+    final existingNid = widget.tenant.nidNumber?.trim() ?? '';
 
     // Skip Firestore write if nothing changed.
     final unchanged =
         property.id == widget.tenant.propertyId &&
         unit.id == widget.tenant.unitId &&
         name == widget.tenant.name.trim() &&
-        phone == widget.tenant.phone.trim() &&
-        email == (widget.tenant.email?.trim() ?? '') &&
-        nid == (widget.tenant.nidNumber?.trim() ?? '');
+        phone == existingNormalizedPhone &&
+        email == existingEmail &&
+        nid == existingNid;
 
     if (unchanged) {
       GrihoFeedback.showInfo(context, 'No changes to save.');
@@ -114,7 +128,6 @@ class _EditTenantScreenState extends ConsumerState<EditTenantScreen> {
       phone: phone,
       email: email.isEmpty ? null : email,
       nidNumber: nid.isEmpty ? null : nid,
-      updatedAt: DateTime.now(),
     );
 
     final result = await ref
@@ -189,7 +202,11 @@ class _EditTenantScreenState extends ConsumerState<EditTenantScreen> {
 
             _selectedProperty ??= initialProperty;
 
-            final selectedPropertyId = _selectedProperty?.id;
+            final safeSelectedProperty = properties
+                .where((p) => p.id == _selectedProperty?.id)
+                .firstOrNull;
+
+            final selectedPropertyId = safeSelectedProperty?.id;
             final unitsAsync = selectedPropertyId == null
                 ? const AsyncValue<List<Unit>>.data([])
                 : ref.watch(propertyUnitsProvider(selectedPropertyId));
@@ -217,7 +234,7 @@ class _EditTenantScreenState extends ConsumerState<EditTenantScreen> {
                       icon: Iconsax.buildings_2,
                       children: [
                         DropdownButtonFormField<Property>(
-                          initialValue: _selectedProperty,
+                          initialValue: safeSelectedProperty,
                           decoration: const InputDecoration(
                             labelText: 'Property Building',
                             prefixIcon: Icon(
@@ -258,7 +275,7 @@ class _EditTenantScreenState extends ConsumerState<EditTenantScreen> {
                             style: TextStyle(color: theme.colorScheme.error),
                           ),
                           data: (units) {
-                            if (_selectedProperty == null || units.isEmpty) {
+                            if (safeSelectedProperty == null || units.isEmpty) {
                               return const InputDecorator(
                                 decoration: InputDecoration(
                                   labelText: 'Assigned Unit',
@@ -279,10 +296,12 @@ class _EditTenantScreenState extends ConsumerState<EditTenantScreen> {
 
                             _selectedUnit ??= initialUnit;
 
+                            final safeSelectedUnit = units
+                                .where((u) => u.id == _selectedUnit?.id)
+                                .firstOrNull;
+
                             return DropdownButtonFormField<Unit>(
-                              initialValue: units.contains(_selectedUnit)
-                                  ? _selectedUnit
-                                  : null,
+                              initialValue: safeSelectedUnit,
                               decoration: const InputDecoration(
                                 labelText: 'Assigned Unit',
                                 prefixIcon: Icon(
@@ -346,9 +365,10 @@ class _EditTenantScreenState extends ConsumerState<EditTenantScreen> {
                                 phone.completeNumber.trim().isEmpty) {
                               return 'Please enter phone number.';
                             }
-                            if (!PhoneNumberUtils.isValid(
+                            final clean = PhoneNumberUtils.clean(
                               phone.completeNumber,
-                            )) {
+                            );
+                            if (!PhoneNumberUtils.isValid(clean)) {
                               return 'Please enter a valid international phone number.';
                             }
                             return null;
@@ -421,7 +441,7 @@ class _EditTenantScreenState extends ConsumerState<EditTenantScreen> {
                           : 'Save Tenant Changes',
                       icon: Iconsax.tick_circle,
                       isLoading: tenantState.isLoading,
-                      onPressed: _updateTenant,
+                      onPressed: tenantState.isLoading ? null : _updateTenant,
                     ),
                   ],
                 ),

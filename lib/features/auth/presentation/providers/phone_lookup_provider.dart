@@ -1,3 +1,4 @@
+// noinspection SpellCheckingInspection
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/datasources/phone_lookup_data_source.dart';
@@ -11,12 +12,12 @@ final phoneLookupDataSourceProvider = Provider<PhoneLookupDataSource>((ref) {
 
 final phoneLookupRepositoryProvider = Provider<PhoneLookupRepository>((ref) {
   return PhoneLookupRepositoryImpl(
-    dataSource: ref.read(phoneLookupDataSourceProvider),
+    dataSource: ref.watch(phoneLookupDataSourceProvider),
   );
 });
 
 final getUserByPhoneLookupProvider = Provider<GetUserByPhoneLookup>((ref) {
   return GetUserByPhoneLookup(
-    repository: ref.read(phoneLookupRepositoryProvider),
+    repository: ref.watch(phoneLookupRepositoryProvider),
   );
 });

@@ -11,18 +11,19 @@ final ownerTenantsProvider = FutureProvider<List<Tenant>>((ref) async {
     authStateProvider.selectAsync((user) => user?.uid),
   );
 
-  if (uid == null || uid.trim().isEmpty) {
+  final normalizedUid = uid?.trim() ?? '';
+  if (normalizedUid.isEmpty) {
     return const <Tenant>[];
   }
 
   final snapshot = await FirebaseFirestore.instance
       .collection('tenants')
-      .where('ownerId', isEqualTo: uid.trim())
+      .where('ownerId', isEqualTo: normalizedUid)
       .limit(200)
       .get();
 
   final tenants = snapshot.docs.map(TenantModel.fromFirestore).toList()
     ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-  return tenants;
+  return List.unmodifiable(tenants);
 });

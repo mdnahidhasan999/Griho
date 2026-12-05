@@ -12,21 +12,21 @@ abstract final class GrihoTheme {
 
     return jakarta
         .apply(
-      bodyColor: textColor,
-      displayColor: textColor,
-      fontFamilyFallback: [?banglaFallback],
-    )
+          bodyColor: textColor,
+          displayColor: textColor,
+          fontFamilyFallback: [?banglaFallback],
+        )
         .copyWith(
-      headlineSmall: jakarta.headlineSmall?.copyWith(
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.5,
-      ),
-      titleLarge: jakarta.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-      titleMedium: jakarta.titleMedium?.copyWith(
-        fontWeight: FontWeight.w700,
-      ),
-      bodyMedium: jakarta.bodyMedium?.copyWith(height: 1.4),
-    );
+          headlineSmall: jakarta.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.5,
+          ),
+          titleLarge: jakarta.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+          titleMedium: jakarta.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+          bodyMedium: jakarta.bodyMedium?.copyWith(height: 1.4),
+        );
   }
 
   // ==========================================================================
@@ -43,14 +43,14 @@ abstract final class GrihoTheme {
       onPrimaryContainer: GrihoColors.deepTeal,
       secondary: GrihoColors.emerald,
       onSecondary: Colors.white,
-      secondaryContainer: GrihoColors.mintWhisper,
+      secondaryContainer: GrihoColors.cardHeaderTint,
       onSecondaryContainer: GrihoColors.deepTeal,
       tertiary: GrihoColors.emerald,
       surface: GrihoColors.mintWhisper,
       onSurface: GrihoColors.textPrimary,
       onSurfaceVariant: GrihoColors.textSecondary,
       surfaceContainerLow: GrihoColors.surfaceCard,
-      surfaceContainerHighest: GrihoColors.mintWhisper,
+      surfaceContainerHighest: GrihoColors.cardHeaderTint,
       outlineVariant: GrihoColors.softMint,
       error: GrihoColors.error,
     );
@@ -81,11 +81,18 @@ abstract final class GrihoTheme {
       cardTheme: CardThemeData(
         color: GrihoColors.surfaceCard,
         surfaceTintColor: Colors.transparent,
-        elevation: 0,
+        elevation: 1.5,
+        shadowColor: GrihoColors.deepTeal.withValues(alpha: 0.08),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: GrihoColors.softMint),
+          side: const BorderSide(color: GrihoColors.softMint, width: 1.1),
         ),
+      ),
+      floatingActionButtonTheme: const FloatingActionButtonThemeData(
+        backgroundColor: GrihoColors.deepTeal,
+        foregroundColor: Colors.white,
+        elevation: 4,
+        shape: StadiumBorder(),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: GrihoColors.surfaceCard,
@@ -116,7 +123,7 @@ abstract final class GrihoTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: GrihoColors.deepTeal,
-          backgroundColor: GrihoColors.mintWhisper.withValues(alpha: 0.5),
+          backgroundColor: GrihoColors.mintWhisper.withValues(alpha: 0.65),
           side: const BorderSide(color: GrihoColors.emerald, width: 1.3),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           shape: RoundedRectangleBorder(
@@ -127,19 +134,19 @@ abstract final class GrihoTheme {
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
-              (states) => states.contains(WidgetState.selected)
+          (states) => states.contains(WidgetState.selected)
               ? Colors.white
               : GrihoColors.textSecondary,
         ),
         trackColor: WidgetStateProperty.resolveWith(
-              (states) => states.contains(WidgetState.selected)
+          (states) => states.contains(WidgetState.selected)
               ? GrihoColors.emerald
-              : GrihoColors.softMint.withValues(alpha: 0.5),
+              : GrihoColors.softMint.withValues(alpha: 0.6),
         ),
       ),
       checkboxTheme: CheckboxThemeData(
         fillColor: WidgetStateProperty.resolveWith(
-              (states) => states.contains(WidgetState.selected)
+          (states) => states.contains(WidgetState.selected)
               ? GrihoColors.emerald
               : Colors.transparent,
         ),
@@ -148,18 +155,18 @@ abstract final class GrihoTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: GrihoColors.mintWhisper.withValues(alpha: 0.45),
+        fillColor: GrihoColors.surfaceCard,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 16,
           vertical: 15,
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: GrihoColors.softMint),
+          borderSide: const BorderSide(color: GrihoColors.softMint, width: 1.2),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: GrihoColors.softMint),
+          borderSide: const BorderSide(color: GrihoColors.softMint, width: 1.2),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),

@@ -46,7 +46,7 @@ class UnitDataSource {
     final normalizedPropertyId = propertyId.trim();
 
     if (normalizedPropertyId.isEmpty) {
-      return [];
+      return const <UnitModel>[];
     }
 
     final snapshot = await _units
@@ -55,7 +55,9 @@ class UnitDataSource {
         .orderBy('unitNumber')
         .get();
 
-    return snapshot.docs.map(UnitModel.fromFirestore).toList();
+    return List<UnitModel>.unmodifiable(
+      snapshot.docs.map(UnitModel.fromFirestore),
+    );
   }
 
   // ============================================================
@@ -82,7 +84,9 @@ class UnitDataSource {
         .orderBy('unitNumber')
         .get();
 
-    return snapshot.docs.map(UnitModel.fromFirestore).toList();
+    return List<UnitModel>.unmodifiable(
+      snapshot.docs.map(UnitModel.fromFirestore),
+    );
   }
 
   // ============================================================
@@ -105,7 +109,9 @@ class UnitDataSource {
         .orderBy('unitNumber')
         .get();
 
-    return snapshot.docs.map(UnitModel.fromFirestore).toList();
+    return List<UnitModel>.unmodifiable(
+      snapshot.docs.map(UnitModel.fromFirestore),
+    );
   }
 
   // ============================================================
@@ -133,7 +139,9 @@ class UnitDataSource {
         .orderBy('unitNumber')
         .get();
 
-    return snapshot.docs.map(UnitModel.fromFirestore).toList();
+    return List<UnitModel>.unmodifiable(
+      snapshot.docs.map(UnitModel.fromFirestore),
+    );
   }
 
   // ============================================================
@@ -143,6 +151,7 @@ class UnitDataSource {
   Future<UnitModel> createUnit({required CreateUnitRequest request}) async {
     final propertyId = request.propertyId.trim();
     final unitNumber = request.unitNumber.trim();
+    final trimmedName = request.name?.trim();
 
     if (propertyId.isEmpty) {
       throw ArgumentError('Property ID cannot be empty.');
@@ -164,7 +173,7 @@ class UnitDataSource {
       propertyId: propertyId,
       floorNumber: request.floorNumber,
       unitNumber: unitNumber,
-      name: request.name?.trim().isEmpty == true ? null : request.name?.trim(),
+      name: (trimmedName == null || trimmedName.isEmpty) ? null : trimmedName,
       status: UnitStatus.available,
       tenantUserId: null,
       createdAt: now,
@@ -184,6 +193,7 @@ class UnitDataSource {
     final unitId = unit.id.trim();
     final propertyId = unit.propertyId.trim();
     final unitNumber = unit.unitNumber.trim();
+    final trimmedName = unit.name?.trim();
 
     if (unitId.isEmpty) {
       throw ArgumentError('Unit ID cannot be empty.');
@@ -202,7 +212,13 @@ class UnitDataSource {
     }
 
     final updatedModel = UnitModel.fromEntity(
-      unit.copyWith(unitNumber: unitNumber, updatedAt: DateTime.now()),
+      unit.copyWith(
+        id: unitId,
+        propertyId: propertyId,
+        unitNumber: unitNumber,
+        name: (trimmedName == null || trimmedName.isEmpty) ? null : trimmedName,
+        updatedAt: DateTime.now(),
+      ),
     );
 
     await _units.doc(unitId).update(updatedModel.toFirestore());

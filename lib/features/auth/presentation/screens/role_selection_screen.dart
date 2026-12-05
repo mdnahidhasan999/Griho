@@ -61,10 +61,9 @@ class _RoleSelectionScreenState extends ConsumerState<RoleSelectionScreen> {
 
       if (!mounted) return;
 
-      ref.invalidate(currentUserProfileProvider);
-
       switch (role) {
         case _SelectableRole.owner:
+          ref.invalidate(currentUserProfileProvider);
           GrihoFeedback.showSuccess(context, 'Owner role saved successfully.');
           context.go(RouteNames.ownerWelcome);
 
@@ -112,9 +111,12 @@ class _RoleSelectionScreenState extends ConsumerState<RoleSelectionScreen> {
               'Tenant role saved. Invitations will appear in Invites.',
             );
           }
+
+          ref.invalidate(currentUserProfileProvider);
           context.go(RouteNames.tenantInvitations);
 
         case _SelectableRole.manager:
+          ref.invalidate(currentUserProfileProvider);
           GrihoFeedback.showSuccess(
             context,
             'Manager role saved. Property access requires an owner invitation.',
@@ -122,6 +124,7 @@ class _RoleSelectionScreenState extends ConsumerState<RoleSelectionScreen> {
           context.go(RouteNames.managerHome);
 
         case _SelectableRole.caretaker:
+          ref.invalidate(currentUserProfileProvider);
           GrihoFeedback.showSuccess(
             context,
             'Caretaker role saved. Property access requires an owner invitation.',
@@ -129,6 +132,7 @@ class _RoleSelectionScreenState extends ConsumerState<RoleSelectionScreen> {
           context.go(RouteNames.caretakerHome);
 
         case _SelectableRole.electrician:
+          ref.invalidate(currentUserProfileProvider);
           GrihoFeedback.showSuccess(
             context,
             'Electrician role saved. Property access requires an owner invitation.',
@@ -153,61 +157,69 @@ class _RoleSelectionScreenState extends ConsumerState<RoleSelectionScreen> {
     final theme = Theme.of(context);
     final profileAsync = ref.watch(currentUserProfileProvider);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Choose Your Role'), centerTitle: false),
-      body: SafeArea(
-        child: profileAsync.when(
-          loading: () => const GrihoLoadingView(message: 'Loading profile...'),
-          error: (error, stackTrace) => Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: GrihoStatusState(
-                icon: Iconsax.warning_2,
-                title: 'Unable to load your profile',
-                subtitle: 'Please check your connection and try again.',
-                actionLabel: 'Try Again',
-                onAction: () => ref.invalidate(currentUserProfileProvider),
+    return PopScope(
+      canPop: !_isNavigating,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Choose Your Role'),
+          centerTitle: false,
+        ),
+        body: SafeArea(
+          child: profileAsync.when(
+            loading: () =>
+                const GrihoLoadingView(message: 'Loading profile...'),
+            error: (error, stackTrace) => Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: GrihoStatusState(
+                  icon: Iconsax.warning_2,
+                  title: 'Unable to load your profile',
+                  subtitle: 'Please check your connection and try again.',
+                  actionLabel: 'Try Again',
+                  onAction: () => ref.invalidate(currentUserProfileProvider),
+                ),
               ),
             ),
+            data: (profile) {
+              if (profile == null) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: GrihoStatusState(
+                      icon: Iconsax.user_remove,
+                      title: 'Profile not available',
+                      subtitle:
+                          'Please complete your profile first to continue.',
+                      actionLabel: 'Complete Profile',
+                      onAction: () => context.go(RouteNames.onboarding),
+                    ),
+                  ),
+                );
+              }
+
+              final phoneNumber = profile.phoneNumber?.trim() ?? '';
+              if (phoneNumber.isEmpty) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: GrihoStatusState(
+                      icon: Iconsax.user_edit,
+                      title: 'Profile incomplete',
+                      subtitle: 'Complete your profile before choosing a role.',
+                      actionLabel: 'Complete Profile',
+                      onAction: () => context.go(RouteNames.onboarding),
+                    ),
+                  ),
+                );
+              }
+
+              return _buildRoleContent(
+                context: context,
+                theme: theme,
+                name: profile.name,
+              );
+            },
           ),
-          data: (profile) {
-            if (profile == null) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: GrihoStatusState(
-                    icon: Iconsax.user_remove,
-                    title: 'Profile not available',
-                    subtitle: 'Please complete your profile first to continue.',
-                    actionLabel: 'Complete Profile',
-                    onAction: () => context.go(RouteNames.onboarding),
-                  ),
-                ),
-              );
-            }
-
-            final phoneNumber = profile.phoneNumber?.trim() ?? '';
-            if (phoneNumber.isEmpty) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: GrihoStatusState(
-                    icon: Iconsax.user_edit,
-                    title: 'Profile incomplete',
-                    subtitle: 'Complete your profile before choosing a role.',
-                    actionLabel: 'Complete Profile',
-                    onAction: () => context.go(RouteNames.onboarding),
-                  ),
-                ),
-              );
-            }
-
-            return _buildRoleContent(
-              context: context,
-              theme: theme,
-              name: profile.name,
-            );
-          },
         ),
       ),
     );
@@ -218,6 +230,11 @@ class _RoleSelectionScreenState extends ConsumerState<RoleSelectionScreen> {
     required ThemeData theme,
     required String name,
   }) {
+    final displayName = name.trim();
+    final greeting = displayName.isNotEmpty
+        ? 'Welcome, $displayName!'
+        : 'Welcome!';
+
     return Column(
       children: [
         Expanded(
@@ -235,7 +252,7 @@ class _RoleSelectionScreenState extends ConsumerState<RoleSelectionScreen> {
                     ),
                     const SizedBox(height: 22),
                     Text(
-                      'Welcome, $name!',
+                      greeting,
                       style: theme.textTheme.headlineMedium?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
@@ -318,10 +335,10 @@ class _RoleSelectionScreenState extends ConsumerState<RoleSelectionScreen> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 560),
               child: GrihoPrimaryButton(
-                label: 'Continue',
+                label: _isNavigating ? 'Saving...' : 'Continue',
                 icon: Iconsax.arrow_right_3,
                 isLoading: _isNavigating,
-                onPressed: _selectedRole == null
+                onPressed: _selectedRole == null || _isNavigating
                     ? null
                     : _continueWithSelectedRole,
               ),
@@ -345,6 +362,7 @@ class _RoleSelectionScreenState extends ConsumerState<RoleSelectionScreen> {
     return Semantics(
       button: true,
       selected: isSelected,
+      enabled: !_isNavigating,
       child: Material(
         color: Colors.transparent,
         child: InkWell(

@@ -11,7 +11,12 @@ class MonthlyRentRateSegment {
     required this.end,
   });
 
-  int get chargeableDays => end.difference(start).inDays + 1;
+  int get chargeableDays {
+    final startUtc = DateTime.utc(start.year, start.month, start.day);
+    final endUtc = DateTime.utc(end.year, end.month, end.day);
+
+    return endUtc.difference(startUtc).inDays + 1;
+  }
 }
 
 class MonthlyRentRateSegmentResolver {
@@ -36,7 +41,6 @@ class MonthlyRentRateSegmentResolver {
     }
 
     final normalizedStart = _dateOnly(chargePeriodStart);
-
     final normalizedEnd = _dateOnly(chargePeriodEnd);
 
     final applicableRates =
@@ -68,7 +72,6 @@ class MonthlyRentRateSegmentResolver {
       }
 
       final rateStart = _dateOnly(rate.effectiveFrom);
-
       final rateEndExclusive = rate.effectiveTo == null
           ? null
           : _dateOnly(rate.effectiveTo!);
@@ -80,9 +83,7 @@ class MonthlyRentRateSegmentResolver {
       if (rateEndExclusive == null) {
         segmentEnd = normalizedEnd;
       } else {
-        final dayBeforeRateEnds = rateEndExclusive.subtract(
-          const Duration(days: 1),
-        );
+        final dayBeforeRateEnds = _addDays(rateEndExclusive, -1);
 
         segmentEnd = dayBeforeRateEnds.isBefore(normalizedEnd)
             ? dayBeforeRateEnds
@@ -101,7 +102,7 @@ class MonthlyRentRateSegmentResolver {
         ),
       );
 
-      cursor = segmentEnd.add(const Duration(days: 1));
+      cursor = _addDays(segmentEnd, 1);
     }
 
     _validateContinuousCoverage(segments, normalizedStart, normalizedEnd);
@@ -114,7 +115,6 @@ class MonthlyRentRateSegmentResolver {
 
     for (final rate in rates) {
       final effectiveFrom = _dateOnly(rate.effectiveFrom);
-
       final effectiveTo = rate.effectiveTo == null
           ? null
           : _dateOnly(rate.effectiveTo!);
@@ -142,7 +142,6 @@ class MonthlyRentRateSegmentResolver {
     DateTime periodEnd,
   ) {
     final rateStart = _dateOnly(rate.effectiveFrom);
-
     final rateEndExclusive = rate.effectiveTo == null
         ? null
         : _dateOnly(rate.effectiveTo!);
@@ -185,7 +184,7 @@ class MonthlyRentRateSegmentResolver {
       final previous = segments[index - 1];
       final current = segments[index];
 
-      final expectedNextStart = previous.end.add(const Duration(days: 1));
+      final expectedNextStart = _addDays(previous.end, 1);
 
       if (!_isSameCalendarDay(current.start, expectedNextStart)) {
         throw StateError(
@@ -195,6 +194,10 @@ class MonthlyRentRateSegmentResolver {
         );
       }
     }
+  }
+
+  DateTime _addDays(DateTime date, int days) {
+    return DateTime(date.year, date.month, date.day + days);
   }
 
   DateTime _dateOnly(DateTime value) {

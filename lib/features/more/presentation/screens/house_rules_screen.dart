@@ -4,26 +4,40 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/design_system/design_system.dart';
+import '../../../auth/domain/entities/app_user.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 
-/// মালিকের জন্য জনপ্রিয় ডিফল্ট বাসা ভাড়ার নিয়ম (এক ক্লিকে সিলেক্ট করা যাবে)
+/// Default house rules for property owners (selectable with one tap).
 const List<String> _presetHouseRules = [
-  'প্রতি মাসের ৫ তারিখের মধ্যে বাসা ভাড়া পরিশোধ করতে হবে।',
-  'বাসা ছাড়ার অন্তত ১ মাস আগে মালিককে জানাতে হবে।',
-  'রাত ১১টার পর বিল্ডিংয়ের মূল গেট বন্ধ থাকবে।',
-  'রাত ১০টার পর উচ্চ শব্দে গান বাজানো বা হইচই করা যাবে না।',
-  'মালিকের অনুমতি ছাড়া সাবলেট (Sublet) দেওয়া সম্পূর্ণ নিষিদ্ধ।',
-  'সিঁড়ি, ছাদ ও কমন স্পেস পরিষ্কার-পরিচ্ছন্ন রাখতে হবে।',
-  'গ্যাস, পানি ও বিদ্যুৎ অপচয় করা যাবে না।',
-  'মালিকের অনুমতি ছাড়া দেয়ালে পেরেক বা বড় কোনো পরিবর্তন করা যাবে না।',
-  'ভাড়াটিয়া ও পরিবারের সদস্যদের সঠিক NID তথ্য জমা দিতে হবে।',
-  'নির্ধারিত ডাস্টবিন বা বর্জ্য পাত্রে ময়লা ফেলতে হবে, যেখানে-সেখানে ফেলা যাবে না।',
-  'রাত ১১টার পর আগত মেহমান বা অতিথি সম্পর্কে মালিক বা কেয়ারটেকারকে জানাতে হবে।',
-  'পোষা প্রাণী পালন করতে চাইলে আগে মালিকের অনুমতি নিতে হবে।',
-  'ছাদে শুকানো কাপড় বা কোনো জিনিস দীর্ঘদিন ফেলে রাখা যাবে না।',
-  'নির্ধারিত পার্কিং স্পেসের বাইরে গাড়ি বা বাইক রাখা যাবে না।',
-  'অ্যাডভান্স বা সিকিউরিটি ডিপোজিটের শর্ত অনুযায়ী বকেয়া বিল ও ক্ষয়ক্ষতি সমন্বয় করে ফেরত দেওয়া হবে।',
+  'Monthly rent must be paid on or before the 5th of each month.',
+  'At least 1 month advance notice is required before vacating the unit.',
+  'The main building gate remains locked after 11:00 PM.',
+  'Loud music, parties, or disturbances are not allowed after 10:00 PM.',
+  'Subletting is strictly prohibited without prior written approval from the owner.',
+  'Stairs, rooftop, and common areas must be kept clean and tidy.',
+  'Water, gas, and electricity must not be wasted.',
+  'Nails, heavy fixtures, or major alterations on walls are not allowed without permission.',
+  'Accurate NID / identity details of the tenant and household members must be provided.',
+  'Garbage must be disposed of only in designated bins, never in common areas.',
+  'Late-night visitors after 11:00 PM should be reported to the owner or caretaker.',
+  'Pets are allowed only with prior approval from the property owner.',
+  'Laundry or items should not be left unattended on the rooftop for long periods.',
+  'Vehicles or bikes must be parked strictly within designated parking spaces.',
+  'Security deposit refunds are subject to terms after adjusting unpaid dues or damages.',
 ];
+
+DateTime? _parseRulesDateTime(dynamic raw) {
+  if (raw is Timestamp) {
+    return raw.toDate();
+  }
+  if (raw is DateTime) {
+    return raw;
+  }
+  if (raw is int) {
+    return DateTime.fromMillisecondsSinceEpoch(raw);
+  }
+  return null;
+}
 
 // ============================================================================
 // 1. OWNER HOUSE RULES SCREEN (ADD / SELECT / EDIT RULES)
@@ -43,68 +57,114 @@ class _OwnerHouseRulesScreenState extends ConsumerState<OwnerHouseRulesScreen> {
 
   bool _isLoading = true;
   bool _isSaving = false;
+  String? _loadedForUid;
+  int _loadSerial = 0;
+  ProviderSubscription<AsyncValue<AppUser?>>? _profileSub;
 
   @override
   void initState() {
     super.initState();
-    _loadRules();
+    _profileSub = ref.listenManual<AsyncValue<AppUser?>>(
+      currentUserProfileProvider,
+      (_, next) {
+        final uid = next.value?.uid.trim() ?? '';
+        if (uid.isNotEmpty && uid != _loadedForUid && !_isSaving) {
+          _loadRules(uid: uid);
+        }
+      },
+    );
+
+    final initialProfile = ref.read(currentUserProfileProvider).value;
+    final initialUid = initialProfile?.uid.trim() ?? '';
+    if (initialUid.isNotEmpty) {
+      _loadRules(uid: initialUid);
+    } else {
+      final profileAsync = ref.read(currentUserProfileProvider);
+      if (!profileAsync.isLoading) {
+        _isLoading = false;
+      }
+    }
   }
 
   @override
   void dispose() {
+    _profileSub?.close();
     _customRuleController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadRules() async {
-    final profile = ref.read(currentUserProfileProvider).value;
-    if (profile == null) {
-      if (mounted) setState(() => _isLoading = false);
+  Future<void> _loadRules({String? uid}) async {
+    final serial = ++_loadSerial;
+    final currentProfile = ref.read(currentUserProfileProvider).value;
+    final targetUid = (uid ?? currentProfile?.uid ?? '').trim();
+
+    if (targetUid.isEmpty) {
+      if (mounted && serial == _loadSerial) {
+        setState(() => _isLoading = false);
+      }
       return;
+    }
+
+    if (mounted && serial == _loadSerial) {
+      setState(() => _isLoading = true);
     }
 
     try {
       final doc = await FirebaseFirestore.instance
           .collection('house_rules')
-          .doc(profile.uid)
+          .doc(targetUid)
           .get();
+
+      if (!mounted || serial != _loadSerial) return;
 
       final data = doc.data();
       final rawRules = data?['rules'];
-      if (rawRules is List) {
-        _selectedRules
-          ..clear()
-          ..addAll(
-            rawRules
+      final loaded = rawRules is List
+          ? rawRules
                 .whereType<String>()
                 .map((e) => e.trim())
-                .where((e) => e.isNotEmpty),
-          );
-      }
+                .where((e) => e.isNotEmpty)
+                .toSet()
+                .toList()
+          : <String>[];
+
+      setState(() {
+        _loadedForUid = targetUid;
+        _selectedRules
+          ..clear()
+          ..addAll(loaded);
+        _isLoading = false;
+      });
     } catch (e) {
-      if (mounted) {
-        GrihoFeedback.showError(context, 'Unable to load house rules: $e');
-      }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (!mounted || serial != _loadSerial) return;
+      setState(() => _isLoading = false);
+      GrihoFeedback.showError(context, 'Unable to load house rules: $e');
     }
   }
 
   void _togglePresetRule(String rule) {
+    if (_isSaving || !mounted) return;
+    final trimmed = rule.trim();
+    if (trimmed.isEmpty) return;
+
     setState(() {
-      if (_selectedRules.contains(rule)) {
-        _selectedRules.remove(rule);
+      if (_selectedRules.contains(trimmed)) {
+        _selectedRules.remove(trimmed);
       } else {
-        _selectedRules.add(rule);
+        _selectedRules.add(trimmed);
       }
     });
   }
 
   void _addCustomRule() {
+    if (_isSaving || !mounted) return;
     final text = _customRuleController.text.trim();
     if (text.isEmpty) return;
 
-    if (_selectedRules.contains(text)) {
+    final alreadyExists = _selectedRules.any(
+      (r) => r.trim().toLowerCase() == text.toLowerCase(),
+    );
+    if (alreadyExists) {
       GrihoFeedback.showInfo(context, 'This rule is already added.');
       return;
     }
@@ -116,6 +176,7 @@ class _OwnerHouseRulesScreenState extends ConsumerState<OwnerHouseRulesScreen> {
   }
 
   void _removeRule(String rule) {
+    if (_isSaving || !mounted) return;
     setState(() => _selectedRules.remove(rule));
   }
 
@@ -124,7 +185,8 @@ class _OwnerHouseRulesScreenState extends ConsumerState<OwnerHouseRulesScreen> {
     FocusScope.of(context).unfocus();
 
     final profile = ref.read(currentUserProfileProvider).value;
-    if (profile == null) {
+    final ownerId = profile?.uid.trim() ?? '';
+    if (profile == null || ownerId.isEmpty) {
       GrihoFeedback.showError(context, 'Owner profile not found.');
       return;
     }
@@ -132,13 +194,19 @@ class _OwnerHouseRulesScreenState extends ConsumerState<OwnerHouseRulesScreen> {
     setState(() => _isSaving = true);
 
     try {
+      final cleanRules = _selectedRules
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toSet()
+          .toList();
+
       await FirebaseFirestore.instance
           .collection('house_rules')
-          .doc(profile.uid)
+          .doc(ownerId)
           .set({
-            'ownerId': profile.uid,
+            'ownerId': ownerId,
             'ownerName': profile.name,
-            'rules': _selectedRules,
+            'rules': cleanRules,
             'updatedAt': FieldValue.serverTimestamp(),
           }, SetOptions(merge: true));
 
@@ -159,14 +227,18 @@ class _OwnerHouseRulesScreenState extends ConsumerState<OwnerHouseRulesScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final profileAsync = ref.watch(currentUserProfileProvider);
     final customRules = _selectedRules
         .where((r) => !_presetHouseRules.contains(r))
         .toList();
 
+    final showInitialLoader =
+        _isLoading || (profileAsync.isLoading && profileAsync.value == null);
+
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
       appBar: AppBar(title: const Text('House Rules & Policies')),
-      body: _isLoading
+      body: showInitialLoader
           ? const GrihoLoadingView(message: 'Loading house rules...')
           : SafeArea(
               child: ListView(
@@ -197,7 +269,7 @@ class _OwnerHouseRulesScreenState extends ConsumerState<OwnerHouseRulesScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            'এখানে আপনি যে নিয়মগুলো সিলেক্ট বা যোগ করবেন, আপনার ভাড়াটিয়ারা ভাড়া কনফার্ম করার পর তাদের প্রোফাইলে সেগুলো দেখতে পারবে।',
+                            'Rules you select or add here will be visible to residents in their portal once their tenancy is active.',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                               height: 1.4,
@@ -212,24 +284,28 @@ class _OwnerHouseRulesScreenState extends ConsumerState<OwnerHouseRulesScreen> {
                   // 1. Quick Select Preset Rules
                   GrihoSectionCard(
                     title: '1. Quick Select Rules',
-                    subtitle: 'ট্যাপ করে প্রয়োজনীয় নিয়মগুলো সিলেক্ট করুন',
+                    subtitle: 'Tap to select standard house rules',
                     icon: Iconsax.task_square,
                     children: [
                       for (final rule in _presetHouseRules) ...[
-                        CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          activeColor: GrihoColors.emerald,
-                          value: _selectedRules.contains(rule),
-                          title: Text(
-                            rule,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              height: 1.35,
+                        Material(
+                          color: Colors.transparent,
+                          clipBehavior: Clip.antiAlias,
+                          child: CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            activeColor: GrihoColors.emerald,
+                            value: _selectedRules.contains(rule),
+                            title: Text(
+                              rule,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                height: 1.35,
+                              ),
                             ),
+                            onChanged: _isSaving
+                                ? null
+                                : (_) => _togglePresetRule(rule),
                           ),
-                          onChanged: _isSaving
-                              ? null
-                              : (_) => _togglePresetRule(rule),
                         ),
                         if (rule != _presetHouseRules.last)
                           const Divider(height: 1),
@@ -241,7 +317,7 @@ class _OwnerHouseRulesScreenState extends ConsumerState<OwnerHouseRulesScreen> {
                   // 2. Add Custom Rules
                   GrihoSectionCard(
                     title: '2. Custom Rules',
-                    subtitle: 'নিজের মতো করে অতিরিক্ত নিয়ম যোগ করুন',
+                    subtitle: 'Add your own building or unit rules',
                     icon: Iconsax.edit_2,
                     children: [
                       Row(
@@ -258,7 +334,7 @@ class _OwnerHouseRulesScreenState extends ConsumerState<OwnerHouseRulesScreen> {
                               decoration: const InputDecoration(
                                 labelText: 'Write a custom rule',
                                 hintText:
-                                    'যেমন: বাইক পার্কিংয়ের জন্য আলাদা চার্জ...',
+                                    'e.g. Separate monthly fee for bike parking...',
                               ),
                             ),
                           ),
@@ -275,27 +351,31 @@ class _OwnerHouseRulesScreenState extends ConsumerState<OwnerHouseRulesScreen> {
                       if (customRules.isNotEmpty) ...[
                         const SizedBox(height: 14),
                         for (var i = 0; i < customRules.length; i++) ...[
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Icon(
-                              Iconsax.tick_circle,
-                              color: GrihoColors.emerald,
-                              size: 20,
-                            ),
-                            title: Text(
-                              customRules[i],
-                              style: theme.textTheme.bodyMedium,
-                            ),
-                            trailing: IconButton(
-                              tooltip: 'Remove',
-                              icon: Icon(
-                                Iconsax.trash,
-                                size: 18,
-                                color: theme.colorScheme.error,
+                          Material(
+                            color: Colors.transparent,
+                            clipBehavior: Clip.antiAlias,
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(
+                                Iconsax.tick_circle,
+                                color: GrihoColors.emerald,
+                                size: 20,
                               ),
-                              onPressed: _isSaving
-                                  ? null
-                                  : () => _removeRule(customRules[i]),
+                              title: Text(
+                                customRules[i],
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                              trailing: IconButton(
+                                tooltip: 'Remove',
+                                icon: Icon(
+                                  Iconsax.trash,
+                                  size: 18,
+                                  color: theme.colorScheme.error,
+                                ),
+                                onPressed: _isSaving
+                                    ? null
+                                    : () => _removeRule(customRules[i]),
+                              ),
                             ),
                           ),
                           if (i != customRules.length - 1)
@@ -342,6 +422,7 @@ class _TenantHouseRulesScreenState
   String _ownerName = '';
   DateTime? _updatedAt;
   List<String> _rules = const [];
+  int _requestSerial = 0;
 
   @override
   void initState() {
@@ -350,6 +431,8 @@ class _TenantHouseRulesScreenState
   }
 
   Future<void> _loadTenantRules() async {
+    final serial = ++_requestSerial;
+
     if (mounted) {
       setState(() {
         _isLoading = true;
@@ -364,32 +447,32 @@ class _TenantHouseRulesScreenState
       // If ownerId wasn't passed directly (e.g. opened from Profile), find active tenancy.
       if (targetOwnerId.isEmpty) {
         final profile = ref.read(currentUserProfileProvider).value;
-        if (profile == null) {
-          if (mounted) {
-            setState(() {
-              _isLoading = false;
-              _error = 'User profile not found.';
-            });
-          }
+        final uid = profile?.uid.trim() ?? '';
+        if (profile == null || uid.isEmpty) {
+          if (!mounted || serial != _requestSerial) return;
+          setState(() {
+            _isLoading = false;
+            _error = 'User profile not found.';
+          });
           return;
         }
 
         final tenantSnap = await db
             .collection('tenants')
-            .where('userId', isEqualTo: profile.uid)
+            .where('userId', isEqualTo: uid)
             .where('status', isEqualTo: 'active')
             .limit(1)
             .get();
 
+        if (!mounted || serial != _requestSerial) return;
+
         if (tenantSnap.docs.isEmpty) {
-          if (mounted) {
-            setState(() {
-              _rules = const [];
-              _ownerName = '';
-              _updatedAt = null;
-              _isLoading = false;
-            });
-          }
+          setState(() {
+            _rules = const [];
+            _ownerName = '';
+            _updatedAt = null;
+            _isLoading = false;
+          });
           return;
         }
 
@@ -399,12 +482,13 @@ class _TenantHouseRulesScreenState
       }
 
       if (targetOwnerId.isEmpty) {
-        if (mounted) {
-          setState(() {
-            _rules = const [];
-            _isLoading = false;
-          });
-        }
+        if (!mounted || serial != _requestSerial) return;
+        setState(() {
+          _rules = const [];
+          _ownerName = '';
+          _updatedAt = null;
+          _isLoading = false;
+        });
         return;
       }
 
@@ -412,9 +496,12 @@ class _TenantHouseRulesScreenState
           .collection('house_rules')
           .doc(targetOwnerId)
           .get();
+
+      if (!mounted || serial != _requestSerial) return;
+
       final rulesData = rulesDoc.data();
       final rawRules = rulesData?['rules'];
-      final rawUpdated = rulesData?['updatedAt'];
+      final updatedAt = _parseRulesDateTime(rulesData?['updatedAt']);
 
       final loadedRules = rawRules is List
           ? rawRules
@@ -424,34 +511,35 @@ class _TenantHouseRulesScreenState
                 .toList()
           : <String>[];
 
-      if (mounted) {
-        setState(() {
-          _ownerName = (rulesData?['ownerName'] ?? '').toString().trim();
-          _updatedAt = rawUpdated is Timestamp ? rawUpdated.toDate() : null;
-          _rules = loadedRules;
-          _isLoading = false;
-        });
-      }
+      setState(() {
+        _ownerName = (rulesData?['ownerName'] ?? '').toString().trim();
+        _updatedAt = updatedAt;
+        _rules = loadedRules;
+        _isLoading = false;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _isLoading = false;
-        });
-      }
+      if (!mounted || serial != _requestSerial) return;
+      setState(() {
+        _error = e.toString();
+        _isLoading = false;
+      });
     }
   }
 
   String _formatDate(DateTime date) {
-    final dd = date.day.toString().padLeft(2, '0');
-    final mm = date.month.toString().padLeft(2, '0');
-    return '$dd/$mm/${date.year}';
+    final local = date.toLocal();
+    final dd = local.day.toString().padLeft(2, '0');
+    final mm = local.month.toString().padLeft(2, '0');
+    return '$dd/$mm/${local.year}';
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final propertyName = widget.propertyName?.trim() ?? '';
+    final ruleCountLabel = _rules.length == 1
+        ? '1 Rule'
+        : '${_rules.length} Rules';
 
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
@@ -535,7 +623,7 @@ class _TenantHouseRulesScreenState
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   const Text(
-                                    'বাসা ভাড়ার নিয়মাবলী',
+                                    'House Rules & Guidelines',
                                     style: TextStyle(
                                       color: Colors.white,
                                       fontSize: 17,
@@ -545,8 +633,8 @@ class _TenantHouseRulesScreenState
                                   const SizedBox(height: 2),
                                   Text(
                                     _ownerName.isNotEmpty
-                                        ? 'মালিক: $_ownerName'
-                                        : 'মালিকের নির্ধারিত নীতিমালা',
+                                        ? 'Owner: $_ownerName'
+                                        : 'Published by Property Owner',
                                     style: const TextStyle(
                                       color: GrihoColors.mintWhisper,
                                       fontSize: 12,
@@ -573,7 +661,7 @@ class _TenantHouseRulesScreenState
                                 ),
                               ),
                               child: Text(
-                                '${_rules.length}টি নিয়ম',
+                                ruleCountLabel,
                                 style: const TextStyle(
                                   color: GrihoColors.mintWhisper,
                                   fontSize: 11,
@@ -701,7 +789,7 @@ class _TenantHouseRulesScreenState
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'সুন্দর ও শান্তিপূর্ণ বসবাসের জন্য মালিকের নির্ধারিত নিয়মগুলো মেনে চলুন।',
+                            'Please follow these house rules to maintain a comfortable and peaceful living environment for all residents.',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                               height: 1.35,

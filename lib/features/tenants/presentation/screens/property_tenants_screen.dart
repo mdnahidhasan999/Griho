@@ -79,36 +79,39 @@ class _PropertyTenantsScreenState extends ConsumerState<PropertyTenantsScreen> {
 
   List<Tenant> _filterTenants(List<Tenant> tenants) {
     if (_searchQuery.isEmpty) {
-      return List<Tenant>.from(tenants);
+      return List<Tenant>.unmodifiable(tenants);
     }
 
-    return tenants.where((tenant) {
-      final name = tenant.name.toLowerCase();
-      final phone = tenant.phone.toLowerCase();
-      final email = tenant.email?.toLowerCase() ?? '';
-      final nid = tenant.nidNumber?.toLowerCase() ?? '';
+    final filtered = tenants.where((tenant) {
+      final name = tenant.name.trim().toLowerCase();
+      final phone = tenant.phone.trim().toLowerCase();
+      final email = tenant.email?.trim().toLowerCase() ?? '';
+      final nid = tenant.nidNumber?.trim().toLowerCase() ?? '';
 
       return name.contains(_searchQuery) ||
           phone.contains(_searchQuery) ||
           email.contains(_searchQuery) ||
           nid.contains(_searchQuery);
-    }).toList();
+    });
+
+    return List<Tenant>.unmodifiable(filtered);
   }
 
   List<Tenant> _sortTenants(List<Tenant> tenants) {
-    final sorted = List<Tenant>.from(tenants);
+    final sorted = List<Tenant>.from(tenants)
+      ..sort((a, b) {
+        final aIsActive = a.status == TenantStatus.active;
+        final bIsActive = b.status == TenantStatus.active;
 
-    sorted.sort((a, b) {
-      final aIsActive = a.status == TenantStatus.active;
-      final bIsActive = b.status == TenantStatus.active;
+        if (aIsActive == bIsActive) {
+          return a.name.trim().toLowerCase().compareTo(
+            b.name.trim().toLowerCase(),
+          );
+        }
+        return aIsActive ? -1 : 1;
+      });
 
-      if (aIsActive == bIsActive) {
-        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-      }
-      return aIsActive ? -1 : 1;
-    });
-
-    return sorted;
+    return List<Tenant>.unmodifiable(sorted);
   }
 
   @override
@@ -150,12 +153,12 @@ class _PropertyTenantsScreenState extends ConsumerState<PropertyTenantsScreen> {
           final inactiveCount = totalCount - activeCount;
 
           final sortedTenants = _sortTenants(_filterTenants(tenants));
-          final activeTenants = sortedTenants
-              .where((t) => t.status == TenantStatus.active)
-              .toList();
-          final inactiveTenants = sortedTenants
-              .where((t) => t.status == TenantStatus.inactive)
-              .toList();
+          final activeTenants = List<Tenant>.unmodifiable(
+            sortedTenants.where((t) => t.status == TenantStatus.active),
+          );
+          final inactiveTenants = List<Tenant>.unmodifiable(
+            sortedTenants.where((t) => t.status != TenantStatus.active),
+          );
 
           return RefreshIndicator(
             onRefresh: () async {
@@ -186,6 +189,7 @@ class _PropertyTenantsScreenState extends ConsumerState<PropertyTenantsScreen> {
                     suffixIcon: _searchQuery.isEmpty
                         ? null
                         : IconButton(
+                            tooltip: 'Clear search',
                             onPressed: _searchController.clear,
                             icon: const Icon(Iconsax.close_circle, size: 19),
                           ),
