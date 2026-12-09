@@ -3,9 +3,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../../../../core/design_system/design_system.dart';
-import '../../../../../../../core/navigation/app_bottom_navigation.dart';
-import '../../../../../../auth/presentation/providers/auth_provider.dart';
+import '../../../../core/design_system/design_system.dart';
+import '../../../../core/navigation/app_bottom_navigation.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 typedef TypedQuerySnapshot = QuerySnapshot<JsonMap>;

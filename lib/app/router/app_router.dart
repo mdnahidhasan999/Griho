@@ -25,7 +25,8 @@ import '../../features/home/presentation/screens/owner_home_screen.dart';
 import '../../features/home/presentation/screens/owner_welcome_screen.dart';
 import '../../features/invitations/presentation/screens/my_invitations_screen.dart';
 import '../../features/more/presentation/screens/more_screen.dart';
-import '../../features/notices/presentation/screens/building_notices_screen.dartnotices/presentation/screens/building_notices_screen.dart';
+
+import '../../features/notices/presentation/screens/building_notices_screen.dart';
 import '../../features/properties/domain/entities/property.dart';
 import '../../features/properties/presentation/screens/add_property_screen.dart';
 import '../../features/properties/presentation/screens/edit_property_screen.dart';
